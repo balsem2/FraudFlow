@@ -63,8 +63,8 @@ variable "enable_sagemaker_endpoint" {
   default     = false
 }
 
-variable "enable_kinesis_processing" {
-  description = "Attach the detection Lambda to Kinesis after the SageMaker endpoint is ready."
+variable "enable_sqs_processing" {
+  description = "Attach the detection Lambda to the transaction SQS queue after the SageMaker endpoint is ready."
   type        = bool
   default     = false
 }

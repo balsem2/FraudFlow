@@ -1,8 +1,9 @@
 # Producteur indépendant et Docker
 
-Le producteur tourne sans Streamlit ni navigateur. Dans cette version locale,
-il rejoue BankSim, appelle le modèle et écrit dans SQLite. Il n'envoie pas encore
-vers Kinesis. Le dashboard lit la même base et se rafraîchit toutes les deux secondes.
+Le producteur local tourne sans Streamlit ni navigateur. Il rejoue BankSim,
+appelle le modèle et écrit dans SQLite. Le dashboard lit la même base et se
+rafraîchit toutes les deux secondes. Le producteur AWS séparé envoie les
+transactions à SQS pour le traitement par Lambda.
 
 ## Exécution locale (PowerShell, racine du projet)
 
@@ -82,7 +83,9 @@ docker compose run --rm producer python -m fraudflow.producer --run-id essai-doc
 
 Les deux services partagent SQLite sur un seul hôte Docker. Ce montage est destiné
 au développement local, pas au stockage distribué sur ECS. Pour AWS, le producteur
-publiera sur Kinesis, Lambda/SageMaker traiteront le flux et DynamoDB stockera les résultats.
+publie les transactions dans une queue SQS standard. Une Lambda les consomme,
+appelle SageMaker et écrit les résultats dans DynamoDB. La queue SQS FIFO séparée
+sert uniquement aux alertes destinées à l'investigation Bedrock.
 
 Référence : [services Compose](https://docs.docker.com/reference/compose-file/services/)
 et [profils optionnels](https://docs.docker.com/compose/how-tos/profiles/).

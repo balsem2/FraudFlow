@@ -1,7 +1,6 @@
-"""Kinesis-triggered scoring, persistence, and alert publication."""
+"""SQS-triggered scoring, persistence, and alert publication."""
 from datetime import datetime, timezone
 from decimal import Decimal
-import base64
 import hashlib
 import json
 import logging
@@ -160,10 +159,9 @@ def handler(event, context):
     failures = []
     for record in event.get("Records", []):
         try:
-            payload = base64.b64decode(record["kinesis"]["data"], validate=True)
-            transaction = json.loads(payload)
+            transaction = json.loads(record["body"])
             _process_transaction(transaction, runtime, table, queue)
         except Exception as error:
             LOGGER.error("Detection record failed (%s)", type(error).__name__)
-            failures.append({"itemIdentifier": record.get("eventID", "")})
+            failures.append({"itemIdentifier": record.get("messageId", "")})
     return {"batchItemFailures": failures}

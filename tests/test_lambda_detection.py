@@ -1,4 +1,3 @@
-import base64
 import io
 import json
 import unittest
@@ -62,10 +61,8 @@ class DetectionLambdaTests(unittest.TestCase):
         record = self.transaction()
         event = {
             "Records": [{
-                "eventID": "shardId-000:1",
-                "kinesis": {
-                    "data": base64.b64encode(json.dumps(record).encode("utf-8")).decode("ascii"),
-                },
+                "messageId": "message-1",
+                "body": json.dumps(record),
             }],
         }
 
@@ -92,10 +89,8 @@ class DetectionLambdaTests(unittest.TestCase):
         record = dict(self.transaction(), fraud=1)
         event = {
             "Records": [{
-                "eventID": "shardId-000:2",
-                "kinesis": {
-                    "data": base64.b64encode(json.dumps(record).encode("utf-8")).decode("ascii"),
-                },
+                "messageId": "message-2",
+                "body": json.dumps(record),
             }],
         }
 
@@ -109,7 +104,27 @@ class DetectionLambdaTests(unittest.TestCase):
         ):
             result = handler(event, None)
 
-        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "shardId-000:2"}]})
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "message-2"}]})
+        self.assertEqual(runtime.calls, [])
+        self.assertEqual(table.items, [])
+
+    def test_handler_reports_malformed_sqs_body(self):
+        runtime = FakeRuntime()
+        table = FakeTable()
+        queue = FakeQueue()
+        event = {"Records": [{"messageId": "message-bad", "body": "not-json"}]}
+        environment = {
+            "FRAUDFLOW_TABLE_NAME": "transactions",
+            "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
+        }
+
+        with patch.dict("os.environ", environment), patch(
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+        ):
+            result = handler(event, None)
+
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "message-bad"}]})
         self.assertEqual(runtime.calls, [])
         self.assertEqual(table.items, [])
 

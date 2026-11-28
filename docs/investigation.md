@@ -160,20 +160,23 @@ Pas de prompt contenant des commentaires libres d'utilisateurs, pas d'outil LLM
 permettant de bloquer un compte ou d'exécuter du code. Ne jamais charger un artefact
 joblib non fiable. Les datasets et artefacts sont exclus de Git/Docker build.
 
-## Intégration AWS (code local, non déployé)
+## Intégration AWS (code implémenté, déploiement partiel)
 
-Le producteur, les deux handlers Lambda, les adaptateurs DynamoDB/SageMaker,
-le chemin Bedrock et les ressources IAM/CloudWatch/ECS/Kinesis/SQS/DynamoDB/
-SageMaker sont implémentés dans le dépôt. Terraform empaquette les handlers,
+Le producteur SQS, les deux handlers Lambda, les adaptateurs DynamoDB/SageMaker,
+le chemin Bedrock et les ressources IAM/CloudWatch/ECS/SQS/DynamoDB/SageMaker
+sont implémentés dans le dépôt. Terraform empaquette les handlers,
 charge le modèle préparé dans S3 et fournit des options de désactivation pour les
 services facturables. Voir [le guide Terraform](../infra/terraform/README.md)
 pour la séquence de construction et les validations restantes.
 
-Ce code n'a pas encore été exécuté dans AWS. Les permissions Academy/LabRole,
-les quotas, la région et l'accès Bedrock doivent être confirmés. Le dashboard
-ECS est une démo HTTP sans authentification/TLS ; sa règle réseau doit être
+Le déploiement AWS est partiel : le premier `terraform apply` a été arrêté par
+un refus explicite Kinesis dans une Service Control Policy. Les ressources déjà
+créées sont dans l'état Terraform local ; le stream potentiellement créé avant le
+refus n'a pas pu être inspecté. Ne pas relancer `apply` avant réconciliation.
+Les permissions, les quotas, la région et l'accès Bedrock doivent être confirmés.
+Le dashboard ECS est une démo HTTP sans authentification/TLS ; sa règle réseau doit être
 restreinte à une adresse publique `/32`. Aucun `terraform apply`, push ECR ou
-appel Bedrock réel n'a été effectué.
+appel Bedrock réel supplémentaire n'est prévu sans validation du plan.
 
 Le budget Academy et l'accès Bedrock doivent être confirmés avant tout déploiement.
 

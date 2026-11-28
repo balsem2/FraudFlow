@@ -67,27 +67,6 @@ resource "aws_iam_role_policy" "lambda_detection" {
         ]
       },
       {
-        Effect = "Allow"
-        Action = [
-          "kinesis:DescribeStream",
-          "kinesis:DescribeStreamSummary",
-          "kinesis:GetRecords",
-          "kinesis:GetShardIterator",
-          "kinesis:ListShards",
-        ]
-        Resource = [aws_kinesis_stream.transactions.arn]
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt"]
-        Resource = "*"
-        Condition = {
-          StringEquals = {
-            "kms:ViaService" = "kinesis.${var.aws_region}.amazonaws.com"
-          }
-        }
-      },
-      {
         Effect   = "Allow"
         Action   = ["sagemaker:InvokeEndpoint"]
         Resource = ["arn:aws:sagemaker:${var.aws_region}:${data.aws_caller_identity.current.account_id}:endpoint/${var.sagemaker_endpoint_name}"]
@@ -102,11 +81,18 @@ resource "aws_iam_role_policy" "lambda_detection" {
       },
       {
         Effect = "Allow"
-        Action = ["sqs:SendMessage"]
-        Resource = [
-          aws_sqs_queue.investigation.arn,
-          aws_sqs_queue.kinesis_failures.arn,
+        Action = [
+          "sqs:ChangeMessageVisibility",
+          "sqs:DeleteMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:ReceiveMessage",
         ]
+        Resource = [aws_sqs_queue.transactions.arn]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = [aws_sqs_queue.investigation.arn]
       },
     ]
   })
@@ -230,29 +216,21 @@ resource "aws_lambda_function" "investigation" {
   tags = local.common_tags
 }
 
-resource "aws_lambda_event_source_mapping" "kinesis_detection" {
-  count = var.enable_kinesis_processing ? 1 : 0
+resource "aws_lambda_event_source_mapping" "sqs_detection" {
+  count = var.enable_sqs_processing ? 1 : 0
 
-  event_source_arn                   = aws_kinesis_stream.transactions.arn
+  event_source_arn                   = aws_sqs_queue.transactions.arn
   function_name                      = aws_lambda_function.detection.arn
-  starting_position                  = "TRIM_HORIZON"
   batch_size                         = 10
   maximum_batching_window_in_seconds = 1
-  maximum_retry_attempts             = 3
   function_response_types            = ["ReportBatchItemFailures"]
-
-  destination_config {
-    on_failure {
-      destination_arn = aws_sqs_queue.kinesis_failures.arn
-    }
-  }
 
   depends_on = [aws_iam_role_policy.lambda_detection]
 
   lifecycle {
     precondition {
       condition     = var.enable_sagemaker_endpoint
-      error_message = "Enable the SageMaker endpoint before connecting the Kinesis detection Lambda."
+      error_message = "Enable the SageMaker endpoint before connecting the SQS detection Lambda."
     }
   }
 }

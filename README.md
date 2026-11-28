@@ -8,14 +8,16 @@ Machine Learning et MLOps.
 Première baseline exécutée localement le 5 novembre 2026 : analyse BankSim,
 entraînement XGBoost, évaluation chronologique et prédiction JSON fonctionnent.
 Le modèle local est dans `artifacts/model.joblib` (non versionné).
-Le dashboard Streamlit local est disponible. Les handlers AWS, adaptateurs,
-producteur Kinesis et configuration Terraform sont écrits, mais restent à valider
-et à déployer dans un compte autorisé. Aucun `terraform apply` ni ressource AWS
-n'a été exécuté depuis ce dépôt.
+Le dashboard Streamlit local est disponible. Le code AWS et Terraform sont en
+cours d'adaptation à SQS après un refus d'accès Kinesis par une politique AWS
+Organizations. Un premier `terraform apply` a créé une partie de l'infrastructure
+dans le compte de démonstration, puis s'est arrêté sur ce refus. L'endpoint SageMaker
+n'a pas été créé ; ne relancez pas `apply` avant d'avoir examiné l'état et les
+ressources éventuellement créées hors état Terraform.
 
 ## Architecture cible
 
-BankSim → producteur Kinesis → Lambda de détection → endpoint SageMaker
+BankSim → producteur SQS → Lambda de détection → endpoint SageMaker
 (prétraitement + XGBoost) → DynamoDB → dashboard Streamlit sur ECS/Fargate.
 Les alertes passent par SQS FIFO vers une Lambda d'investigation Bedrock et une
 DLQ. Les ressources et rôles sont décrits dans `infra/terraform`.
@@ -23,8 +25,8 @@ DLQ. Les ressources et rôles sont décrits dans `infra/terraform`.
 Le guide [Terraform AWS](infra/terraform/README.md) décrit la validation locale,
 la livraison des images à ECR, le dépôt du modèle dans S3 et l'ordre prudent
 d'activation. SageMaker, le consommateur Bedrock et le service ECS sont opt-in ;
-les permissions Academy, l'accès Bedrock et les coûts doivent être vérifiés avant
-toute application. L'accès ECS actuel est une démo HTTP restreinte par CIDR,
+les permissions, l'accès Bedrock et les coûts doivent être vérifiés avant
+toute nouvelle application. L'accès ECS prévu est une démo HTTP restreinte par CIDR,
 pas un déploiement de production.
 
 ## Dashboard local
@@ -95,8 +97,8 @@ position. Plusieurs onglets navigateur créent des simulations indépendantes.
 Les lots sont enregistrés atomiquement, avec des IDs stables pour éviter les
 doublons lors d'une nouvelle tentative du même lot. Le chemin du CSV peut être
 configuré par `FRAUDFLOW_DATA_PATH`. Les tableaux se rafraîchissent automatiquement.
-Il s'agit d'une démonstration locale sur des données déjà évaluées, pas d'une
-nouvelle mesure de généralisation ni d'un producteur Kinesis encore déployé.
+il s'agit d'une démonstration locale sur des données déjà évaluées, pas d'une
+nouvelle mesure de généralisation ni d'un producteur AWS encore déployé.
 
 Prérequis : Python 3.12. Depuis la racine du projet, sous PowerShell :
 
@@ -206,13 +208,12 @@ Ne charger que des fichiers joblib de confiance.
 
 ## État AWS / étapes restantes
 
-1. Lancer les validations locales du guide Terraform et examiner les diagnostics.
-2. Confirmer les permissions du compte Academy, l'accès au modèle Bedrock et les quotas.
-3. Créer les ressources seulement après examen du plan et du coût ; le déploiement
-   ECS HTTP est limité à une adresse CIDR configurée et n'a ni TLS ni authentification.
-4. Construire/publier les images dans ECR et activer les services opt-in dans l'ordre
-   indiqué dans le guide Terraform.
-5. Ajouter plus tard un déploiement CI/CD (OIDC si autorisé), authentification HTTPS,
+1. Réconcilier l'état Terraform partiel et demander à AWS de vérifier si le stream
+   Kinesis refusé a été créé sans être enregistré dans l'état.
+2. Valider localement la migration vers SQS et examiner le nouveau `terraform plan`.
+3. Construire/publier l'image SageMaker dans ECR, puis activer l'endpoint seulement
+   après examen du plan et des coûts.
+4. Ajouter plus tard un déploiement CI/CD (OIDC si autorisé), authentification HTTPS,
    alarmes notifiées et gestion distante/chiffrée de l'état Terraform.
 
 ## Publication GitHub

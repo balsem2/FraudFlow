@@ -133,7 +133,7 @@ with form_tab:
 @st.fragment(run_every=2)
 def live_history():
     if backend == 'aws':
-        st.info('Mode AWS : le producteur Kinesis se lance depuis le terminal avec python -m fraudflow.aws_producer.')
+        st.info('Mode AWS : le producteur SQS se lance depuis le terminal avec python -m fraudflow.aws_producer.')
     elif os.environ.get('FRAUDFLOW_EXTERNAL_PRODUCER') == '1':
         st.info('Producteur indépendant : les nouvelles transactions apparaissent automatiquement. Le démarrage et l’arrêt se font dans le terminal.')
     else:

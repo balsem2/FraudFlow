@@ -18,9 +18,14 @@ output "model_artifact_s3_uri" {
   value       = "s3://${aws_s3_bucket.model_artifacts.bucket}/${aws_s3_object.model_artifact.key}"
 }
 
-output "kinesis_stream_name" {
-  description = "Kinesis stream used by the event producer."
-  value       = aws_kinesis_stream.transactions.name
+output "transaction_queue_url" {
+  description = "SQS URL used by the BankSim transaction producer."
+  value       = aws_sqs_queue.transactions.url
+}
+
+output "transaction_queue_name" {
+  description = "SQS queue used by the detection Lambda."
+  value       = aws_sqs_queue.transactions.name
 }
 
 output "sagemaker_endpoint_name" {
