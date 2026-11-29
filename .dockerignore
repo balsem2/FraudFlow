@@ -1,7 +1,10 @@
+
 **
 !Dockerfile
+!Dockerfile.inference
 !requirements-lock.txt
 !app.py
+!inference_server.py
 !fraudflow/
 !fraudflow/*.py
 !.streamlit/
