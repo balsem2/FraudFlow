@@ -160,7 +160,7 @@ Pas de prompt contenant des commentaires libres d'utilisateurs, pas d'outil LLM
 permettant de bloquer un compte ou d'exécuter du code. Ne jamais charger un artefact
 joblib non fiable. Les datasets et artefacts sont exclus de Git/Docker build.
 
-## Intégration AWS (code implémenté, déploiement partiel)
+## Intégration AWS (pipeline SQS déployé)
 
 Le producteur SQS, les deux handlers Lambda, les adaptateurs DynamoDB/SageMaker,
 le chemin Bedrock et les ressources IAM/CloudWatch/ECS/SQS/DynamoDB/SageMaker
@@ -169,14 +169,15 @@ charge le modèle préparé dans S3 et fournit des options de désactivation pou
 services facturables. Voir [le guide Terraform](../infra/terraform/README.md)
 pour la séquence de construction et les validations restantes.
 
-Le déploiement AWS est partiel : le premier `terraform apply` a été arrêté par
-un refus explicite Kinesis dans une Service Control Policy. Les ressources déjà
-créées sont dans l'état Terraform local ; le stream potentiellement créé avant le
-refus n'a pas pu être inspecté. Ne pas relancer `apply` avant réconciliation.
-Les permissions, les quotas, la région et l'accès Bedrock doivent être confirmés.
-Le dashboard ECS est une démo HTTP sans authentification/TLS ; sa règle réseau doit être
-restreinte à une adresse publique `/32`. Aucun `terraform apply`, push ECR ou
-appel Bedrock réel supplémentaire n'est prévu sans validation du plan.
+Le pipeline transactionnel SQS → Lambda → SageMaker → DynamoDB est déployé et
+testé avec une transaction synthétique. L'endpoint SageMaker est `InService` et
+facturable. L'appel Bedrock réel a renvoyé `Operation not allowed`, donc son
+consommateur reste désactivé. Le dashboard ECS reste désactivé jusqu'à la
+configuration d'une règle réseau restreinte à une adresse publique `/32` ;
+il s'agit d'une démo HTTP sans authentification/TLS.
+
+Une ancienne tentative Kinesis a été refusée par une Service Control Policy.
+Un stream non géré pourrait subsister, mais le pipeline actuel n'en dépend pas.
 
 Le budget Academy et l'accès Bedrock doivent être confirmés avant tout déploiement.
 

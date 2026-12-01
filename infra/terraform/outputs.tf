@@ -38,6 +38,11 @@ output "dashboard_service_name" {
   value       = var.enable_dashboard_service ? aws_ecs_service.dashboard[0].name : "ECS dashboard disabled"
 }
 
+output "github_dashboard_deploy_role_arn" {
+  description = "Least-privilege OIDC role for the manual GitHub Actions dashboard deployment workflow."
+  value       = aws_iam_role.github_dashboard_deploy.arn
+}
+
 output "aws_region" {
   description = "AWS region used by this Terraform configuration."
   value       = var.aws_region

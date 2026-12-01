@@ -1,0 +1,96 @@
+name: Deploy dashboard to ECS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fraudflow-dashboard-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-north-1
+  ECR_REPOSITORY: fraudflow-dashboard
+  ECS_CLUSTER: fraudflow-cluster
+  ECS_SERVICE: fraudflow-dashboard
+  TASK_DEFINITION_FAMILY: fraudflow-dashboard
+  CONTAINER_NAME: dashboard
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/test-aws'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DASHBOARD_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push immutable image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --push \
+            --tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            --file Dockerfile.aws \
+            .
+
+      - name: Create task definition revision
+        id: task-definition
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/fraudflow-dashboard:${{ github.sha }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$TASK_DEFINITION_FAMILY" \
+            --query taskDefinition \
+            --output json > "$RUNNER_TEMP/current-task-definition.json"
+
+          jq --arg image "$IMAGE_URI" '
+            del(
+              .taskDefinitionArn,
+              .revision,
+              .status,
+              .requiresAttributes,
+              .compatibilities,
+              .registeredAt,
+              .registeredBy,
+              .enableFaultInjection
+            )
+            | (.containerDefinitions[] | select(.name == "dashboard") | .image) = $image
+          ' "$RUNNER_TEMP/current-task-definition.json" > "$RUNNER_TEMP/task-definition.json"
+
+          TASK_DEFINITION_ARN=$(aws ecs register-task-definition \
+            --cli-input-json "file://$RUNNER_TEMP/task-definition.json" \
+            --query taskDefinition.taskDefinitionArn \
+            --output text)
+          echo "arn=$TASK_DEFINITION_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy and wait for service stability
+        run: |
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "${{ steps.task-definition.outputs.arn }}"
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE"

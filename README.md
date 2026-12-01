@@ -8,26 +8,33 @@ Machine Learning et MLOps.
 Première baseline exécutée localement le 5 novembre 2026 : analyse BankSim,
 entraînement XGBoost, évaluation chronologique et prédiction JSON fonctionnent.
 Le modèle local est dans `artifacts/model.joblib` (non versionné).
-Le dashboard Streamlit local est disponible. Le code AWS et Terraform sont en
-cours d'adaptation à SQS après un refus d'accès Kinesis par une politique AWS
-Organizations. Un premier `terraform apply` a créé une partie de l'infrastructure
-dans le compte de démonstration, puis s'est arrêté sur ce refus. L'endpoint SageMaker
-n'a pas été créé ; ne relancez pas `apply` avant d'avoir examiné l'état et les
-ressources éventuellement créées hors état Terraform.
+Le pipeline AWS SQS est déployé : SQS → Lambda → SageMaker → DynamoDB. Le
+dashboard est également déployé sur ECS/Fargate ; son port HTTP 8501 est limité
+au CIDR `/32` autorisé, sans authentification ni TLS. L'endpoint
+`fraudflow-xgb` et le service Fargate sont facturables tant qu'ils fonctionnent.
+Les investigations d'alertes passent par Groq ; l'invocation Bedrock a échoué
+avec `Operation not allowed`. Une ancienne tentative Kinesis a été refusée par
+AWS Organizations ; un stream non géré pourrait subsister, mais le pipeline
+actuel ne l'utilise plus. Le producteur BankSim EC2 a envoyé 100 transactions,
+puis l'instance a été arrêtée pour limiter les frais ; son checkpoint et son
+disque chiffré sont conservés.
 
 ## Architecture cible
 
-BankSim → producteur SQS → Lambda de détection → endpoint SageMaker
+BankSim dans S3 → producteur Python sur EC2 → SQS → Lambda de détection → endpoint SageMaker
 (prétraitement + XGBoost) → DynamoDB → dashboard Streamlit sur ECS/Fargate.
-Les alertes passent par SQS FIFO vers une Lambda d'investigation Bedrock et une
-DLQ. Les ressources et rôles sont décrits dans `infra/terraform`.
+Les alertes passent par SQS FIFO vers une Lambda d'investigation Groq et une
+DLQ. Le déploiement du dashboard est manuel depuis GitHub Actions, authentifié
+par OIDC et limité à la branche `test-aws`. Les ressources et rôles sont décrits
+dans `infra/terraform`.
 
-Le guide [Terraform AWS](infra/terraform/README.md) décrit la validation locale,
-la livraison des images à ECR, le dépôt du modèle dans S3 et l'ordre prudent
-d'activation. SageMaker, le consommateur Bedrock et le service ECS sont opt-in ;
-les permissions, l'accès Bedrock et les coûts doivent être vérifiés avant
-toute nouvelle application. L'accès ECS prévu est une démo HTTP restreinte par CIDR,
-pas un déploiement de production.
+Le guide [Terraform AWS](infra/terraform/README.md) décrit l'état courant et les
+opérations. L'instance EC2 rejoue 100 transactions, une par seconde, et conserve
+un checkpoint local pour reprendre après redémarrage. Le PC n'a pas besoin de
+rester allumé pendant la simulation. Le replay actuel est terminé et l'instance
+est arrêtée ; un replay continu ou planifié n'est pas activé. Le dashboard ECS
+utilise les adaptateurs SageMaker/DynamoDB, mais reste une démo HTTP sans TLS ni
+authentification ; son accès est restreint à une seule IPv4 `/32`.
 
 ## Dashboard local
 
@@ -73,8 +80,9 @@ seuil et l'empreinte du modèle. Ne fournir que des modèles joblib de confiance
 `FRAUDFLOW_BACKEND=aws`, le dashboard utilise SageMaker et DynamoDB via
 `fraudflow/aws_adapters.py`. L'image `Dockerfile.aws` inclut les dépendances AWS,
 alors que l'image Docker locale garde son mode SQLite. SQLite n'est pas le
-stockage du service Fargate. Aucune ressource AWS n'est déployée et l'application
-n'inclut pas d'authentification.
+stockage du service Fargate. Le mode local n'appelle pas AWS. L'application
+n'inclut pas d'authentification ; l'accès distant repose sur la restriction
+réseau `/32`.
 
 Les tests d'interface utilisent [Streamlit AppTest](https://docs.streamlit.io/develop/api-reference/app-testing/st.testing.v1.apptest)
 avec un modèle de test et une base temporaire. Ils vérifient soumission,
@@ -208,13 +216,30 @@ Ne charger que des fichiers joblib de confiance.
 
 ## État AWS / étapes restantes
 
-1. Réconcilier l'état Terraform partiel et demander à AWS de vérifier si le stream
-   Kinesis refusé a été créé sans être enregistré dans l'état.
-2. Valider localement la migration vers SQS et examiner le nouveau `terraform plan`.
-3. Construire/publier l'image SageMaker dans ECR, puis activer l'endpoint seulement
-   après examen du plan et des coûts.
-4. Ajouter plus tard un déploiement CI/CD (OIDC si autorisé), authentification HTTPS,
-   alarmes notifiées et gestion distante/chiffrée de l'état Terraform.
+1. Le chemin SQS → Lambda → SageMaker → DynamoDB a été testé avec une transaction
+   synthétique. Garder `enable_sagemaker_endpoint = true` dans la configuration
+   Terraform locale pour éviter de supprimer l'endpoint lors d'un futur apply.
+2. L'investigation Groq a été testée dans le pipeline. Bedrock reste bloqué par
+   `Operation not allowed` ; ne pas activer son consommateur sans autorisation.
+3. Le dashboard ECS est actif et limité au CIDR `/32` configuré. Le service n'a
+   ni TLS ni authentification ; ne jamais ouvrir le port à `0.0.0.0/0`.
+4. Le stream Kinesis éventuel d'une tentative précédente n'a pas pu être inspecté.
+   Il n'est plus dans le code ni nécessaire au pipeline SQS.
+5. L'EC2 a terminé son rejeu borné à 100 transactions et reste arrêtée. Choisir
+   une limite ou une cadence avant d'activer un replay automatique.
+6. Le workflow GitHub Actions de déploiement ECS est manuel et utilise OIDC, sans
+   clé AWS persistante ; pour le lancer manuellement, il doit d'abord être
+   présent sur la branche par défaut, puis être exécuté avec `test-aws` comme
+   référence. Restent à ajouter HTTPS/authentification, notifications d'alarmes
+   et gestion distante/chiffrée de l'état Terraform.
+
+## Agent LLM avec outils
+
+Les modes optionnels `groq` et `bedrock_agent` ajoutent une boucle de tool calling,
+avec lectures limitees, preuves consultees et trace visible dans le dashboard.
+Le mode par defaut reste `mock`. Configuration et limites : [guide agent](docs/agent-tools.md).
+Sans compte/API configure, seuls les tests simules sont possibles ; aucun succes
+mock ne doit etre presente comme un appel LLM reel.
 
 ## Publication GitHub
 

@@ -1,5 +1,6 @@
-"""SQS-triggered, alert-only Bedrock investigation handler."""
+"""SQS-triggered, alert-only investigation with a configured remote LLM."""
 from datetime import datetime, timezone
+from decimal import Decimal
 import json
 import logging
 import os
@@ -10,10 +11,46 @@ from fraudflow.investigation import BedrockLLM, FraudInvestigationAgent
 LOGGER = logging.getLogger(__name__)
 
 
+def _storage_value(value):
+    """DynamoDB resource serializer requires Decimal, including nested tool traces."""
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dict):
+        return {key: _storage_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_storage_value(item) for item in value]
+    return value
+
+
 def _clients():
     import boto3
 
     return boto3.resource("dynamodb").Table(os.environ["FRAUDFLOW_TABLE_NAME"])
+
+
+def _configured_llm():
+    mode = os.getenv("FRAUDFLOW_LLM_MODE", "bedrock")
+    if mode == "groq":
+        import boto3
+        from botocore.config import Config
+        from fraudflow.agentic_investigation import GroqToolLLM
+        # Only the secret ARN is deployed by Terraform. Never log the value or
+        # persist it in environment variables, Terraform state, or tool traces.
+        secret = boto3.client("secretsmanager", config=Config(
+            connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 1}
+        )).get_secret_value(SecretId=os.environ["FRAUDFLOW_GROQ_SECRET_ARN"])
+        key = secret.get("SecretString", "").strip()
+        if not key.startswith("gsk_") or not key.isascii() or any(c.isspace() for c in key):
+            raise ValueError("Invalid Groq secret format")
+        return GroqToolLLM(os.environ["FRAUDFLOW_GROQ_MODEL"], api_key=key)
+    model_id = os.environ["FRAUDFLOW_BEDROCK_MODEL_ID"]
+    region = os.environ["FRAUDFLOW_BEDROCK_REGION"]
+    if mode == "bedrock_agent":
+        from fraudflow.agentic_investigation import BedrockToolLLM
+        return BedrockToolLLM(model_id, region)
+    if mode == "bedrock":
+        return BedrockLLM(model_id, region)
+    raise ValueError("Unsupported AWS investigation mode")
 
 
 def _investigate(table, transaction_id):
@@ -74,9 +111,8 @@ def _investigate(table, transaction_id):
             "risk_score": float(item["risk_score"]),
             "threshold": float(item["threshold"]),
         }
-        model_id = os.environ["FRAUDFLOW_BEDROCK_MODEL_ID"]
-        region = os.environ["FRAUDFLOW_BEDROCK_REGION"]
-        investigation = FraudInvestigationAgent(BedrockLLM(model_id, region)).investigate(
+        llm = _configured_llm()
+        investigation = FraudInvestigationAgent(llm).investigate(
             decision, transaction, context
         )
         table.update_item(
@@ -86,13 +122,13 @@ def _investigate(table, transaction_id):
                 "investigated_at = :investigated_at"
             ),
             ExpressionAttributeValues={
-                ":investigation": investigation,
+                ":investigation": _storage_value(investigation),
                 ":status": investigation["status"],
                 ":investigated_at": datetime.now(timezone.utc).isoformat(),
             },
         )
-        if investigation["status"] != "completed" or investigation["backend"] != "bedrock":
-            raise RuntimeError("Bedrock investigation did not complete successfully")
+        if investigation["status"] != "completed" or investigation["backend"] != llm.name:
+            raise RuntimeError("Investigation did not complete successfully")
     except Exception:
         table.update_item(
             Key={"transaction_id": transaction_id},

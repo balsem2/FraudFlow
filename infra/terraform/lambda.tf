@@ -29,6 +29,10 @@ data "archive_file" "investigation" {
     filename = "fraudflow/investigation.py"
   }
   source {
+    content  = file("${path.module}/../../fraudflow/agentic_investigation.py")
+    filename = "fraudflow/agentic_investigation.py"
+  }
+  source {
     content  = file("${path.module}/../../fraudflow/lambda_investigation.py")
     filename = "fraudflow/lambda_investigation.py"
   }
@@ -206,11 +210,15 @@ resource "aws_lambda_function" "investigation" {
       FRAUDFLOW_CUSTOMER_INDEX   = "customer-history-index"
       FRAUDFLOW_BEDROCK_MODEL_ID = var.bedrock_model_id
       FRAUDFLOW_BEDROCK_REGION   = var.bedrock_region
+      FRAUDFLOW_LLM_MODE         = var.investigation_llm_mode
+      FRAUDFLOW_GROQ_MODEL       = var.groq_model
+      FRAUDFLOW_GROQ_SECRET_ARN  = try(aws_secretsmanager_secret.groq[0].arn, "")
     }
   }
 
   depends_on = [
     aws_iam_role_policy.lambda_investigation,
+    aws_iam_role_policy.investigation_groq_secret,
     aws_sagemaker_endpoint.fraud,
   ]
   tags = local.common_tags
@@ -236,7 +244,7 @@ resource "aws_lambda_event_source_mapping" "sqs_detection" {
 }
 
 resource "aws_lambda_event_source_mapping" "sqs_investigation" {
-  count = var.enable_bedrock_investigation ? 1 : 0
+  count = var.enable_investigation || var.enable_bedrock_investigation ? 1 : 0
 
   event_source_arn        = aws_sqs_queue.investigation.arn
   function_name           = aws_lambda_function.investigation.arn
@@ -248,7 +256,7 @@ resource "aws_lambda_event_source_mapping" "sqs_investigation" {
   lifecycle {
     precondition {
       condition     = var.enable_sagemaker_endpoint
-      error_message = "Enable the SageMaker endpoint before enabling Bedrock investigations."
+      error_message = "Enable the SageMaker endpoint before enabling investigations."
     }
   }
 }

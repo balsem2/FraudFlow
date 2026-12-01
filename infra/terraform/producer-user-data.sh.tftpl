@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+# Payload hashes ensure Terraform detects changes; no credentials in user data.
+# code ${code_hash}; data ${data_hash}
+dnf install -y python3-pip unzip
+aws --version
+useradd --system --home-dir /opt/fraudflow --shell /sbin/nologin fraudflow
+mkdir -p /opt/fraudflow/data /var/lib/fraudflow
+aws s3 cp 's3://${bucket}/${code_key}' /opt/fraudflow/code.zip --region '${region}'
+aws s3 cp 's3://${bucket}/${data_key}' /opt/fraudflow/data/banksim.csv --region '${region}'
+cd /opt/fraudflow
+unzip -o code.zip
+python3 -m venv .venv
+.venv/bin/pip install 'boto3==1.42.0'
+chown -R fraudflow:fraudflow /var/lib/fraudflow
+cat >/etc/fraudflow-producer.env <<'ENV'
+AWS_REGION=${region}
+FRAUDFLOW_TRANSACTION_QUEUE_URL=${queue_url}
+FRAUDFLOW_RUN_ID=ec2-demo-001
+FRAUDFLOW_LIMIT=${limit}
+FRAUDFLOW_INTERVAL=1
+ENV
+cat >/etc/systemd/system/fraudflow-producer.service <<'UNIT'
+[Unit]
+Description=FraudFlow BankSim simulation to SQS
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=fraudflow
+WorkingDirectory=/opt/fraudflow
+EnvironmentFile=/etc/fraudflow-producer.env
+ExecStart=/opt/fraudflow/.venv/bin/python -m fraudflow.ec2_producer
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/fraudflow
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now fraudflow-producer

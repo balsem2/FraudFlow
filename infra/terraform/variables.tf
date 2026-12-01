@@ -36,7 +36,7 @@ variable "bedrock_model_arn" {
 variable "inference_image_tag" {
   description = "Immutable tag already pushed to the inference ECR repository before enabling SageMaker."
   type        = string
-  default     = "v1"
+  default     = "v2"
 }
 
 variable "dashboard_image_tag" {
@@ -75,6 +75,32 @@ variable "enable_bedrock_investigation" {
   default     = false
 }
 
+variable "enable_investigation" {
+  description = "Enable the alert consumer after the configured LLM and its secret are verified. Legacy enable_bedrock_investigation remains supported."
+  type        = bool
+  default     = false
+}
+
+variable "investigation_llm_mode" {
+  description = "Remote investigation backend; groq uses a Secrets Manager key."
+  type        = string
+  default     = "bedrock"
+  validation {
+    condition     = contains(["groq", "bedrock", "bedrock_agent"], var.investigation_llm_mode)
+    error_message = "Choose groq, bedrock or bedrock_agent."
+  }
+}
+
+variable "groq_model" {
+  description = "Groq tool-calling model verified with the selected account."
+  type        = string
+  default     = "qwen/qwen3.8-27b"
+  validation {
+    condition     = length(trimspace(var.groq_model)) > 0
+    error_message = "groq_model cannot be empty."
+  }
+}
+
 variable "enable_dashboard_service" {
   description = "Run the public-subnet ECS dashboard after its image is pushed."
   type        = bool
@@ -89,6 +115,28 @@ variable "dashboard_allowed_cidr" {
   validation {
     condition     = can(cidrnetmask(var.dashboard_allowed_cidr)) && can(regex("/32$", var.dashboard_allowed_cidr))
     error_message = "dashboard_allowed_cidr must be one valid IPv4 address in /32 form."
+  }
+}
+
+variable "github_repository" {
+  description = "GitHub owner/repository allowed to deploy the ECS dashboard through OIDC."
+  type        = string
+  default     = "balsem2/FraudFlow"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be an owner/repository pair."
+  }
+}
+
+variable "github_actions_branch" {
+  description = "Only this branch can assume the GitHub Actions dashboard deployment role."
+  type        = string
+  default     = "test-aws"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._/-]+$", var.github_actions_branch)) && !startswith(var.github_actions_branch, "/") && !endswith(var.github_actions_branch, "/")
+    error_message = "github_actions_branch must be a non-empty Git branch name without leading or trailing slashes."
   }
 }
 

@@ -56,7 +56,10 @@ class LocalScorer:
     def score_with_history(self, transaction, history):
         context = transaction.get('_investigation_context')
         if not isinstance(context, dict):
-            context = history.context_for(transaction)
+            if hasattr(getattr(self.agent, 'llm', None), 'step'):
+                context = {'_history_loader': lambda: history.context_for(transaction)}
+            else:
+                context = history.context_for(transaction)
         return self.score(transaction, context)
 
 

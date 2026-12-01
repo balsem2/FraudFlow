@@ -73,6 +73,48 @@ class FakeKey:
 
 
 class InvestigationLambdaTests(unittest.TestCase):
+    def test_groq_reads_key_from_secrets_manager(self):
+        from fraudflow.lambda_investigation import _configured_llm
+        from unittest.mock import MagicMock
+        secret_client = MagicMock()
+        secret_client.get_secret_value.return_value = {"SecretString": "gsk_test-only"}
+        env = {"FRAUDFLOW_LLM_MODE": "groq", "FRAUDFLOW_GROQ_MODEL": "test-model",
+               "FRAUDFLOW_GROQ_SECRET_ARN": "arn:test-secret"}
+        with patch.dict("os.environ", env, clear=True), patch("boto3.client", return_value=secret_client):
+            llm = _configured_llm()
+        self.assertEqual(llm.name, "groq")
+        self.assertEqual(llm.api_key, "gsk_test-only")
+        self.assertEqual(llm.model, "test-model")
+        secret_client.get_secret_value.assert_called_once_with(SecretId="arn:test-secret")
+
+    def test_groq_completed_result_is_acknowledged_and_not_retried(self):
+        from unittest.mock import MagicMock
+        table = FakeTable()
+        llm = MagicMock(name="llm")
+        llm.name = "groq"
+        result = {"status": "completed", "backend": "groq", "tool_trace": [
+            {"result": {"mean_amount": 12.5}}]}
+        with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
+             patch("fraudflow.lambda_investigation._clients", return_value=table), \
+             patch("fraudflow.lambda_investigation._configured_llm", return_value=llm) as factory, \
+             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent:
+            agent.return_value.investigate.return_value = result
+            event = {"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1"}'}]}
+            self.assertEqual(handler(event, None), {"batchItemFailures": []})
+            self.assertEqual(handler(event, None), {"batchItemFailures": []})
+            factory.assert_called_once()
+        self.assertEqual(table.item["investigation_status"], "completed")
+
+    def test_groq_failure_retries_without_leaking_secret(self):
+        table = FakeTable()
+        with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
+             patch("fraudflow.lambda_investigation._clients", return_value=table), \
+             patch("fraudflow.lambda_investigation._configured_llm", side_effect=ValueError("secret-value")), \
+             self.assertLogs("fraudflow.lambda_investigation", level="ERROR") as logs:
+            result = handler({"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1"}'}]}, None)
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "m1"}]})
+        self.assertNotIn("secret-value", str(logs.output))
+
     def test_handler_persists_bedrock_investigation_for_alert(self):
         table = FakeTable()
         bedrock = FakeBedrock()

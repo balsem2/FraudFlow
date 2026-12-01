@@ -20,7 +20,7 @@ st.set_page_config(page_title='FraudFlow | Transactions', page_icon='◈', layou
 
 
 @st.cache_resource
-def load_scorer(path, modified, llm_mode, bedrock_model, backend, endpoint):
+def load_scorer(path, modified, llm_mode, bedrock_model, backend, endpoint, groq_model):
     if backend == 'aws':
         return SageMakerScorer(endpoint_name=endpoint)
     return LocalScorer(path)
@@ -41,7 +41,8 @@ try:
     scorer = load_scorer(str(model_path), model_modified,
                          os.getenv('FRAUDFLOW_LLM_MODE', 'mock'),
                          os.getenv('FRAUDFLOW_BEDROCK_MODEL_ID', ''),
-                         backend, os.getenv('FRAUDFLOW_SAGEMAKER_ENDPOINT', ''))
+                         backend, os.getenv('FRAUDFLOW_SAGEMAKER_ENDPOINT', ''),
+                         os.getenv('FRAUDFLOW_GROQ_MODEL', ''))
     history = load_history(backend, os.environ.get('FRAUDFLOW_DB_PATH', ROOT / 'artifacts/dashboard.sqlite3'))
 except (OSError, ValueError, KeyError, sqlite3.Error) as error:
     st.error(f'Impossible de charger le modèle ou l’historique : {error}')

@@ -146,8 +146,11 @@ def configured_llm():
     mode = os.getenv('FRAUDFLOW_LLM_MODE', 'mock')
     if mode == 'mock':
         return MockLLM()
+    if mode in ('groq', 'bedrock_agent'):
+        from fraudflow.agentic_investigation import GroqToolLLM, BedrockToolLLM
+        return GroqToolLLM() if mode == 'groq' else BedrockToolLLM()
     if mode != 'bedrock':
-        raise ValueError('FRAUDFLOW_LLM_MODE doit être mock ou bedrock.')
+        raise ValueError('FRAUDFLOW_LLM_MODE: mock, bedrock, groq ou bedrock_agent.')
     return BedrockLLM(os.getenv('FRAUDFLOW_BEDROCK_MODEL_ID'),
                       os.getenv('AWS_REGION') or os.getenv('AWS_DEFAULT_REGION'))
 
@@ -161,6 +164,9 @@ class FraudInvestigationAgent:
     def investigate(self, decision, transaction, context=None, model_factors=None):
         if not decision.get('alert'):
             raise ValueError('Investigation réservée aux transactions signalées.')
+        if hasattr(self.llm, 'step'):
+            from fraudflow.agentic_investigation import run_investigation
+            return run_investigation(self.llm, decision, transaction, context, model_factors)
         values = indicators(transaction, context)
         candidates = probable_causes(values)
         factors = [{'feature': f['feature'], 'importance': float(f['importance'])}

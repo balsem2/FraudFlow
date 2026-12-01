@@ -77,7 +77,8 @@ def main():
             data_hash = hashlib.file_digest(stream, 'sha256').hexdigest()
         signature = (data_hash + ':'
                      + hashlib.sha256(Path(args.model).read_bytes()).hexdigest() + ':steps>=144:' + FraudInvestigationAgent.version + ':'
-                     + os.getenv('FRAUDFLOW_LLM_MODE', 'mock') + ':' + os.getenv('FRAUDFLOW_BEDROCK_MODEL_ID', ''))
+                     + os.getenv('FRAUDFLOW_LLM_MODE', 'mock') + ':' + os.getenv('FRAUDFLOW_BEDROCK_MODEL_ID', '')
+                     + ':tools-v4:' + os.getenv('FRAUDFLOW_GROQ_MODEL', ''))
         producer = Producer(data, scorer, LocalHistory(args.db), args.run_id, signature)
         batches = 0
         print(json.dumps(dict(event='started', run_id=args.run_id, cursor=producer.cursor, total=len(data))), flush=True)
