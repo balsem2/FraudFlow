@@ -1,5 +1,22 @@
 name: Python checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [test-aws, main]
+    paths:
+      - 'fraudflow/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - 'scripts/**'
+      - 'Dockerfile*'
+      - 'docker-compose*.yml'
+  pull_request:
+    paths:
+      - 'fraudflow/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - 'scripts/**'
+      - 'Dockerfile*'
+      - 'docker-compose*.yml'
 permissions:
   contents: read
 jobs:
