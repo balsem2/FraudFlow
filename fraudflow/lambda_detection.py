@@ -8,6 +8,7 @@ import math
 import os
 
 from fraudflow.contract import FEATURES
+from fraudflow.scenario_context import validate_investigation_indicators
 
 LOGGER = logging.getLogger(__name__)
 AGENT_VERSION = "investigation-v3"
@@ -53,8 +54,8 @@ def _timestamp(value):
 def _validate_transaction(transaction):
     if not isinstance(transaction, dict):
         raise ValueError("event must be a JSON object")
-    if "fraud" in transaction:
-        raise ValueError("training label is not accepted")
+    if {"fraud", "investigation_cause", "label_source"}.intersection(transaction):
+        raise ValueError("training and evaluation labels are not accepted")
     missing = set(FEATURES) - set(transaction)
     if missing:
         raise ValueError("event is missing required transaction features")
@@ -77,7 +78,7 @@ def _validate_transaction(transaction):
     return transaction
 
 
-def _build_item(transaction, prediction, created_at):
+def _build_item(transaction, prediction, created_at, investigation_indicators=None):
     customer_hash = _hash_identifier(transaction["customer"])
     merchant_hash = _hash_identifier(transaction["merchant"])
     item = {
@@ -96,6 +97,9 @@ def _build_item(transaction, prediction, created_at):
         "model_version": str(prediction["model_version"]),
         "investigation_status": "pending" if prediction["alert"] else "not_required",
     }
+    if investigation_indicators is not None:
+        item["synthetic_scenario"] = True
+        item["investigation_indicators"] = _decimal_values(investigation_indicators)
     return item
 
 
@@ -111,7 +115,7 @@ def _publish_alert(queue, item):
     )
 
 
-def _process_transaction(transaction, runtime, table, queue):
+def _process_transaction(transaction, runtime, table, queue, investigation_indicators=None):
     transaction = _validate_transaction(transaction)
     created_at = _timestamp(transaction.get("timestamp"))
     request = {key: transaction[key] for key in FEATURES}
@@ -136,7 +140,7 @@ def _process_transaction(transaction, runtime, table, queue):
     if prediction["alert"] != (risk >= threshold):
         raise RuntimeError("SageMaker alert does not match the saved threshold")
 
-    item = _build_item(transaction, prediction, created_at)
+    item = _build_item(transaction, prediction, created_at, investigation_indicators)
     try:
         table.put_item(Item=item, ConditionExpression="attribute_not_exists(transaction_id)")
     except Exception as error:
@@ -159,8 +163,37 @@ def handler(event, context):
     failures = []
     for record in event.get("Records", []):
         try:
-            transaction = json.loads(record["body"])
-            _process_transaction(transaction, runtime, table, queue)
+            payload = json.loads(record["body"])
+            investigation_indicators = None
+            if isinstance(payload, dict) and "transaction" in payload:
+                required = {
+                    "scenario_version",
+                    "synthetic_scenario",
+                    "transaction_id",
+                    "transaction",
+                    "investigation_indicators",
+                }
+                if (
+                    set(payload) != required
+                    or payload["scenario_version"] != 1
+                    or payload["synthetic_scenario"] is not True
+                    or not isinstance(payload["transaction"], dict)
+                    or payload["transaction_id"] != payload["transaction"].get("transaction_id")
+                ):
+                    raise ValueError("synthetic scenario envelope is invalid")
+                transaction = payload["transaction"]
+                investigation_indicators = validate_investigation_indicators(
+                    payload["investigation_indicators"]
+                )
+            else:
+                transaction = payload
+            _process_transaction(
+                transaction,
+                runtime,
+                table,
+                queue,
+                investigation_indicators,
+            )
         except Exception as error:
             LOGGER.error("Detection record failed (%s)", type(error).__name__)
             failures.append({"itemIdentifier": record.get("messageId", "")})

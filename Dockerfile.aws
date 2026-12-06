@@ -12,4 +12,4 @@ COPY app.py .
 COPY .streamlit/config.toml ./.streamlit/config.toml
 USER fraudflow
 EXPOSE 8501
-CMD ["python", "-m", "streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--server.headless", "true"]
+CMD ["python", "-m", "fraudflow.dashboard_entrypoint"]

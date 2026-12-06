@@ -7,6 +7,7 @@ import os
 import time
 
 from fraudflow.investigation import BedrockLLM, FraudInvestigationAgent
+from fraudflow.scenario_context import validate_investigation_indicators
 
 LOGGER = logging.getLogger(__name__)
 
@@ -74,31 +75,42 @@ def _investigate(table, transaction_id):
         },
     )
     try:
-        prior = table.query(
-            IndexName=os.environ["FRAUDFLOW_CUSTOMER_INDEX"],
-            KeyConditionExpression=(
-                Key("customer_hash").eq(item["customer_hash"])
-                & Key("created_at").lt(item["created_at"])
-            ),
-            ScanIndexForward=False,
-            Limit=100,
-        ).get("Items", [])
-        context = {
-            "timestamp": item["created_at"],
-            "timestamp_source": "observed",
-            "history": [
-                {
-                    "customer": row["customer"],
-                    "merchant": row["merchant"],
-                    "category": row["category"],
-                    "step": row["step"],
-                    "amount": row["amount"],
-                    "risk_score": row["risk_score"],
-                    "timestamp": row["created_at"],
-                }
-                for row in prior
-            ],
-        }
+        precomputed_indicators = None
+        if item.get("synthetic_scenario") is True:
+            precomputed_indicators = validate_investigation_indicators(
+                item.get("investigation_indicators")
+            )
+            context = {
+                "timestamp": item["created_at"],
+                "timestamp_source": "simulated",
+                "synthetic": True,
+            }
+        else:
+            prior = table.query(
+                IndexName=os.environ["FRAUDFLOW_CUSTOMER_INDEX"],
+                KeyConditionExpression=(
+                    Key("customer_hash").eq(item["customer_hash"])
+                    & Key("created_at").lt(item["created_at"])
+                ),
+                ScanIndexForward=False,
+                Limit=100,
+            ).get("Items", [])
+            context = {
+                "timestamp": item["created_at"],
+                "timestamp_source": "observed",
+                "history": [
+                    {
+                        "customer": row["customer"],
+                        "merchant": row["merchant"],
+                        "category": row["category"],
+                        "step": row["step"],
+                        "amount": row["amount"],
+                        "risk_score": row["risk_score"],
+                        "timestamp": row["created_at"],
+                    }
+                    for row in prior
+                ],
+            }
         transaction = {
             "customer": item["customer"],
             "merchant": item["merchant"],
@@ -113,7 +125,10 @@ def _investigate(table, transaction_id):
         }
         llm = _configured_llm()
         investigation = FraudInvestigationAgent(llm).investigate(
-            decision, transaction, context
+            decision,
+            transaction,
+            context,
+            precomputed_indicators=precomputed_indicators,
         )
         table.update_item(
             Key={"transaction_id": transaction_id},

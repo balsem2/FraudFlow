@@ -12,13 +12,14 @@ cd /opt/fraudflow
 unzip -o code.zip
 python3 -m venv .venv
 .venv/bin/pip install 'boto3==1.42.0'
-chown -R fraudflow:fraudflow /var/lib/fraudflow
+chown -R fraudflow:fraudflow /opt/fraudflow /var/lib/fraudflow
 cat >/etc/fraudflow-producer.env <<'ENV'
 AWS_REGION=${region}
 FRAUDFLOW_TRANSACTION_QUEUE_URL=${queue_url}
 FRAUDFLOW_RUN_ID=ec2-demo-001
 FRAUDFLOW_LIMIT=${limit}
 FRAUDFLOW_INTERVAL=1
+FRAUDFLOW_REPEAT=${repeat ? 1 : 0}
 ENV
 cat >/etc/systemd/system/fraudflow-producer.service <<'UNIT'
 [Unit]
@@ -28,21 +29,22 @@ After=network-online.target
 StartLimitIntervalSec=300
 StartLimitBurst=3
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=simple
 User=fraudflow
 WorkingDirectory=/opt/fraudflow
 EnvironmentFile=/etc/fraudflow-producer.env
+ExecStartPre=/usr/bin/env aws s3 cp s3://${bucket}/${code_key} /opt/fraudflow/code.zip --region ${region}
+ExecStartPre=/usr/bin/unzip -o /opt/fraudflow/code.zip -d /opt/fraudflow
 ExecStart=/opt/fraudflow/.venv/bin/python -m fraudflow.ec2_producer
-TimeoutStartSec=infinity
 Restart=on-failure
 RestartSec=30
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/fraudflow
+ReadWritePaths=/var/lib/fraudflow /opt/fraudflow
 PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now fraudflow-producer
+systemctl enable fraudflow-producer
+systemctl start --no-block fraudflow-producer

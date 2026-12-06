@@ -81,6 +81,12 @@ variable "enable_investigation" {
   default     = false
 }
 
+variable "enable_synthetic_investigation_scenarios" {
+  description = "Upload sanitized synthetic investigation evidence for explicit AWS scenario tests."
+  type        = bool
+  default     = false
+}
+
 variable "investigation_llm_mode" {
   description = "Remote investigation backend; groq uses a Secrets Manager key."
   type        = string
@@ -103,6 +109,18 @@ variable "groq_model" {
 
 variable "enable_dashboard_service" {
   description = "Run the public-subnet ECS dashboard after its image is pushed."
+  type        = bool
+  default     = false
+}
+
+variable "enable_dashboard_auth" {
+  description = "Enable invite-only Cognito login after its secrets are configured."
+  type        = bool
+  default     = false
+}
+
+variable "publish_dashboard" {
+  description = "Enable public CloudFront access only after authentication is enabled and verified."
   type        = bool
   default     = false
 }

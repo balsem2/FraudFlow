@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title description">
+  <title id="title">FraudFlow - Architecture AWS actuelle</title>
+  <desc id="description">Architecture AWS de FraudFlow: BankSim sur S3 alimente un producteur EC2 continu, puis SQS, Lambda, SageMaker et DynamoDB. Les alertes passent par une seconde file SQS vers Lambda et Groq. Le dashboard est servi par ECS Fargate. Le deploiement utilise GitHub Actions et OIDC.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#111d32"/>
+    </linearGradient>
+    <linearGradient id="aws" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#121f34"/>
+      <stop offset="1" stop-color="#101a2b"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#91a8c7"/>
+    </marker>
+    <marker id="arrowBlue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#59a9ff"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5ed6a0"/>
+    </marker>
+    <marker id="arrowOrange" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ffb454"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #e8eef8; }
+      .title { font-size: 34px; font-weight: 700; letter-spacing: .2px; }
+      .subtitle { font-size: 15px; fill: #a9bad1; }
+      .zone-title { font-size: 12px; font-weight: 700; fill: #87a0c1; letter-spacing: 1.6px; }
+      .node-title { font-size: 15px; font-weight: 700; }
+      .node-detail { font-size: 11px; fill: #b2c0d3; }
+      .small { font-size: 10px; fill: #a9bad1; }
+      .label { font-size: 11px; font-weight: 600; fill: #c1cee0; }
+      .node { fill: #18263b; stroke: #344967; stroke-width: 1.4; }
+      .node-blue { fill: #142a43; stroke: #357ec0; stroke-width: 1.5; }
+      .node-green { fill: #142d2d; stroke: #318b70; stroke-width: 1.5; }
+      .node-orange { fill: #302719; stroke: #b77c33; stroke-width: 1.5; }
+      .line { fill: none; stroke: #91a8c7; stroke-width: 2; marker-end: url(#arrow); }
+      .line-blue { fill: none; stroke: #59a9ff; stroke-width: 2; marker-end: url(#arrowBlue); }
+      .line-green { fill: none; stroke: #5ed6a0; stroke-width: 2; marker-end: url(#arrowGreen); }
+      .line-orange { fill: none; stroke: #ffb454; stroke-width: 2; marker-end: url(#arrowOrange); }
+      .dashed { stroke-dasharray: 6 6; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#background)"/>
+  <circle cx="1480" cy="50" r="180" fill="#16304b" opacity=".22"/>
+  <circle cx="70" cy="940" r="210" fill="#123d3a" opacity=".14"/>
+
+  <text x="54" y="66" class="title">FraudFlow | Architecture AWS actuelle</text>
+  <text x="56" y="96" class="subtitle">Region eu-north-1  |  Derniere verification: 1 decembre 2026  |  Simulation EC2 continue: 1 transaction/seconde</text>
+
+  <rect x="250" y="135" width="1310" height="800" rx="22" fill="url(#aws)" stroke="#33445e" stroke-width="1.5"/>
+  <text x="280" y="166" class="zone-title">AWS CLOUD  /  FRAUDFLOW</text>
+  <rect x="1391" y="147" width="136" height="27" rx="13" fill="#1c2b40" stroke="#435773"/>
+  <text x="1459" y="165" text-anchor="middle" class="small">eu-north-1</text>
+
+  <text x="55" y="177" class="zone-title">DEPLOIEMENT</text>
+  <rect x="52" y="195" width="166" height="72" rx="12" class="node"/>
+  <text x="135" y="224" text-anchor="middle" class="node-title">GitHub Actions</text>
+  <text x="135" y="245" text-anchor="middle" class="node-detail">manuel / branche test-aws</text>
+
+  <rect x="285" y="190" width="185" height="82" rx="12" class="node-blue"/>
+  <text x="377" y="220" text-anchor="middle" class="node-title">IAM OIDC role</text>
+  <text x="377" y="242" text-anchor="middle" class="node-detail">auth sans cle AWS statique</text>
+
+  <rect x="540" y="190" width="210" height="82" rx="12" class="node-orange"/>
+  <text x="645" y="220" text-anchor="middle" class="node-title">Amazon ECR</text>
+  <text x="645" y="242" text-anchor="middle" class="node-detail">images dashboard + inference</text>
+
+  <rect x="1280" y="190" width="235" height="82" rx="12" class="node-green"/>
+  <text x="1397" y="220" text-anchor="middle" class="node-title">ECS / Fargate</text>
+  <text x="1397" y="242" text-anchor="middle" class="node-detail">Streamlit dashboard, 1 task</text>
+
+  <path d="M218 231 H280" class="line-blue"/>
+  <text x="248" y="218" text-anchor="middle" class="small">OIDC</text>
+  <path d="M470 231 H535" class="line-blue"/>
+  <text x="502" y="218" text-anchor="middle" class="small">build / push</text>
+  <path d="M750 231 H1274" class="line-blue"/>
+  <text x="1008" y="218" text-anchor="middle" class="small">image SHA  ->  mise a jour du service</text>
+
+  <text x="280" y="324" class="zone-title">FLUX TRANSACTIONNEL</text>
+  <rect x="275" y="345" width="174" height="100" rx="13" class="node-orange"/>
+  <text x="362" y="375" text-anchor="middle" class="node-title">Amazon S3</text>
+  <text x="362" y="397" text-anchor="middle" class="node-detail">BankSim CSV + code</text>
+  <text x="362" y="416" text-anchor="middle" class="node-detail">archive modele XGBoost</text>
+
+  <rect x="485" y="345" width="174" height="100" rx="13" class="node"/>
+  <text x="572" y="375" text-anchor="middle" class="node-title">Amazon EC2</text>
+  <text x="572" y="397" text-anchor="middle" class="node-detail">producteur Python</text>
+  <text x="572" y="416" text-anchor="middle" class="node-detail">1 msg/s, checkpoint local</text>
+
+  <rect x="695" y="345" width="174" height="100" rx="13" class="node-orange"/>
+  <text x="782" y="375" text-anchor="middle" class="node-title">Amazon SQS</text>
+  <text x="782" y="397" text-anchor="middle" class="node-detail">file transactions</text>
+  <text x="782" y="416" text-anchor="middle" class="node-detail">DLQ en cas d'echec</text>
+
+  <rect x="905" y="345" width="174" height="100" rx="13" class="node-blue"/>
+  <text x="992" y="375" text-anchor="middle" class="node-title">AWS Lambda</text>
+  <text x="992" y="397" text-anchor="middle" class="node-detail">validation + detection</text>
+  <text x="992" y="416" text-anchor="middle" class="node-detail">seuil et routage alertes</text>
+
+  <rect x="1115" y="345" width="190" height="100" rx="13" class="node-blue"/>
+  <text x="1210" y="375" text-anchor="middle" class="node-title">SageMaker</text>
+  <text x="1210" y="397" text-anchor="middle" class="node-detail">endpoint XGBoost</text>
+  <text x="1210" y="416" text-anchor="middle" class="node-detail">pretraitement + score</text>
+
+  <rect x="1350" y="345" width="174" height="100" rx="13" class="node-green"/>
+  <text x="1437" y="375" text-anchor="middle" class="node-title">DynamoDB</text>
+  <text x="1437" y="397" text-anchor="middle" class="node-detail">historique transactions</text>
+  <text x="1437" y="416" text-anchor="middle" class="node-detail">index recents / client</text>
+
+  <path d="M449 395 H479" class="line-orange"/>
+  <text x="464" y="382" text-anchor="middle" class="small">CSV</text>
+  <path d="M659 395 H689" class="line"/>
+  <text x="674" y="382" text-anchor="middle" class="small">send</text>
+  <path d="M869 395 H899" class="line"/>
+  <text x="884" y="382" text-anchor="middle" class="small">event</text>
+  <path d="M1079 395 H1109" class="line-blue"/>
+  <text x="1094" y="382" text-anchor="middle" class="small">invoke</text>
+  <path d="M992 445 V500 H1437 V451" class="line-green"/>
+  <text x="1210" y="490" text-anchor="middle" class="small">ecriture transaction + score</text>
+  <path d="M1115 432 C1095 468 1085 468 1066 432" class="line-blue"/>
+  <text x="1091" y="475" text-anchor="middle" class="small">prediction</text>
+
+  <path d="M1410 272 V332" class="line-green"/>
+  <text x="1427" y="307" class="small">lecture historique</text>
+
+  <path d="M1398 272 C1355 294 1260 300 1230 338" class="line-blue dashed"/>
+  <text x="1304" y="300" text-anchor="middle" class="small">scoring dashboard</text>
+  <path d="M1515 250 H1540 V694 H1000 V673" class="line-orange dashed"/>
+  <text x="1285" y="687" text-anchor="middle" class="small">le dashboard peut aussi demander une investigation</text>
+
+  <text x="280" y="548" class="zone-title">INVESTIGATION DES ALERTES</text>
+  <rect x="905" y="575" width="190" height="92" rx="13" class="node-orange"/>
+  <text x="1000" y="605" text-anchor="middle" class="node-title">Amazon SQS FIFO</text>
+  <text x="1000" y="627" text-anchor="middle" class="node-detail">alertes + DLQ</text>
+  <text x="1000" y="645" text-anchor="middle" class="node-detail">enquete dediee</text>
+
+  <rect x="1155" y="575" width="190" height="92" rx="13" class="node-blue"/>
+  <text x="1250" y="605" text-anchor="middle" class="node-title">AWS Lambda</text>
+  <text x="1250" y="627" text-anchor="middle" class="node-detail">investigation</text>
+  <text x="1250" y="645" text-anchor="middle" class="node-detail">Groq actif</text>
+
+  <rect x="1390" y="575" width="140" height="92" rx="13" class="node"/>
+  <text x="1460" y="605" text-anchor="middle" class="node-title">Groq API</text>
+  <text x="1460" y="627" text-anchor="middle" class="node-detail">LLM externe</text>
+  <text x="1460" y="645" text-anchor="middle" class="node-detail">Bedrock bloque</text>
+
+  <path d="M992 445 V510 H1000 V569" class="line-orange"/>
+  <text x="1015" y="518" class="small">alerte</text>
+  <path d="M1095 621 H1149" class="line"/>
+  <text x="1122" y="608" text-anchor="middle" class="small">event</text>
+  <path d="M1345 621 H1384" class="line-orange"/>
+  <text x="1365" y="608" text-anchor="middle" class="small">HTTPS</text>
+
+  <rect x="1155" y="710" width="190" height="72" rx="12" class="node"/>
+  <text x="1250" y="739" text-anchor="middle" class="node-title">Secrets Manager</text>
+  <text x="1250" y="760" text-anchor="middle" class="node-detail">cle API Groq</text>
+  <path d="M1250 667 V704" class="line dashed"/>
+  <text x="1267" y="692" class="small">lit le secret</text>
+
+  <rect x="280" y="710" width="805" height="155" rx="14" fill="#111c2c" stroke="#283b54"/>
+  <text x="307" y="741" class="zone-title">SECURITE / EXPLOITATION / MONITORING</text>
+  <text x="307" y="770" class="node-detail">• Acces dashboard HTTP limite a une IPv4 /32 (pas de TLS / authentification)</text>
+  <text x="307" y="793" class="node-detail">• EC2 sans port entrant, admin via SSM; checkpoint sur disque chiffre</text>
+  <text x="307" y="814" class="node-detail">• SageMaker, ECS et replay EC2 sont actifs et peuvent generer des couts</text>
+  <text x="307" y="839" class="node-detail">• CloudWatch surveille les deux DLQ et publie les alertes dans un topic SNS</text>
+
+  <rect x="1110" y="838" width="420" height="48" rx="12" fill="#18263b" stroke="#344967"/>
+  <text x="1320" y="858" text-anchor="middle" class="small">Kinesis n'est pas utilise dans le pipeline; un ancien stream</text>
+  <text x="1320" y="875" text-anchor="middle" class="small">eventuel n'a pas pu etre verifie.</text>
+
+  <text x="55" y="923" class="small">Vue operationnelle selon les ressources et configurations verifiees; le deploiement GitHub Actions est manuel.</text>
+</svg>

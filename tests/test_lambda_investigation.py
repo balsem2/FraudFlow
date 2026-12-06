@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from fraudflow.lambda_investigation import handler
+from fraudflow.scenario_context import INDICATOR_FIELDS
 
 
 class FakeBedrock:
@@ -40,12 +41,14 @@ class FakeTable:
             "alert": True,
             "investigation_status": "pending",
         }
+        self.query_calls = 0
         self.updates = []
 
     def get_item(self, **request):
         return {"Item": self.item}
 
     def query(self, **request):
+        self.query_calls += 1
         return {"Items": []}
 
     def update_item(self, **request):
@@ -73,6 +76,39 @@ class FakeKey:
 
 
 class InvestigationLambdaTests(unittest.TestCase):
+    def test_synthetic_investigation_uses_stored_indicators_without_customer_history_query(self):
+        from unittest.mock import MagicMock
+        table = FakeTable()
+        indicators = {
+            field: (
+                True if field in {"new_merchant", "unknown_device", "unknown_ip"}
+                else False if field in {"new_category", "geographic_anomaly"}
+                else 0 if field in {
+                    "history_count", "merchant_history_count", "transactions_last_hour",
+                    "auth_failures_24h",
+                }
+                else None
+            )
+            for field in INDICATOR_FIELDS
+        }
+        table.item["synthetic_scenario"] = True
+        table.item["investigation_indicators"] = indicators
+        llm = MagicMock(name="llm")
+        llm.name = "groq"
+        result = {"status": "completed", "backend": "groq"}
+        with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
+             patch("fraudflow.lambda_investigation._clients", return_value=table), \
+             patch("fraudflow.lambda_investigation._configured_llm", return_value=llm), \
+             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent:
+            agent.return_value.investigate.return_value = result
+            event = {"Records": [{"messageId": "m-synthetic", "body": '{"transaction_id":"tx-1"}'}]}
+            self.assertEqual(handler(event, None), {"batchItemFailures": []})
+
+        self.assertEqual(table.query_calls, 0)
+        call_args = agent.return_value.investigate.call_args
+        self.assertEqual(call_args.kwargs["precomputed_indicators"], indicators)
+        self.assertTrue(call_args.args[2]["synthetic"])
+
     def test_groq_reads_key_from_secrets_manager(self):
         from fraudflow.lambda_investigation import _configured_llm
         from unittest.mock import MagicMock

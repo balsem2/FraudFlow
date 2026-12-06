@@ -49,12 +49,26 @@ resource "aws_security_group" "dashboard" {
   description = "Restrict the demo dashboard to the configured client CIDR."
   vpc_id      = aws_vpc.dashboard.id
 
-  ingress {
-    description = "Streamlit dashboard; set dashboard_allowed_cidr to your own public IP/32."
-    from_port   = 8501
-    to_port     = 8501
-    protocol    = "tcp"
-    cidr_blocks = [var.dashboard_allowed_cidr]
+  dynamic "ingress" {
+    for_each = var.enable_dashboard_service && !local.dashboard_auth_enabled ? [1] : []
+    content {
+      description = "Temporary direct dashboard access for the configured client CIDR."
+      from_port   = 8501
+      to_port     = 8501
+      protocol    = "tcp"
+      cidr_blocks = [var.dashboard_allowed_cidr]
+    }
+  }
+
+  dynamic "ingress" {
+    for_each = var.enable_dashboard_service ? [1] : []
+    content {
+      description     = "Streamlit dashboard traffic from its application load balancer."
+      from_port       = 8501
+      to_port         = 8501
+      protocol        = "tcp"
+      security_groups = [aws_security_group.dashboard_alb[0].id]
+    }
   }
 
   egress {
@@ -92,6 +106,39 @@ resource "aws_iam_role" "ecs_execution" {
 resource "aws_iam_role_policy_attachment" "ecs_execution" {
   role       = aws_iam_role.ecs_execution.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "ecs_groq_secret" {
+  count = var.investigation_llm_mode == "groq" ? 1 : 0
+  name  = "${var.project_name}-ecs-groq-secret"
+  role  = aws_iam_role.ecs_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [aws_secretsmanager_secret.groq[0].arn]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "ecs_dashboard_auth_secrets" {
+  count = local.dashboard_auth_enabled ? 1 : 0
+  name  = "${var.project_name}-ecs-dashboard-auth-secrets"
+  role  = aws_iam_role.ecs_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
+      Resource = [
+        aws_secretsmanager_secret.dashboard_auth_client_secret[0].arn,
+        aws_secretsmanager_secret.dashboard_auth_cookie_secret[0].arn,
+      ]
+    }]
+  })
 }
 
 resource "aws_iam_role" "ecs_dashboard" {
@@ -165,8 +212,23 @@ resource "aws_ecs_task_definition" "dashboard" {
       { name = "FRAUDFLOW_CUSTOMER_INDEX", value = "customer-history-index" },
       { name = "FRAUDFLOW_SAGEMAKER_ENDPOINT", value = var.sagemaker_endpoint_name },
       { name = "FRAUDFLOW_ALERT_QUEUE_URL", value = aws_sqs_queue.investigation.url },
+      { name = "FRAUDFLOW_GROQ_CHAT_ENABLED", value = var.investigation_llm_mode == "groq" ? "true" : "false" },
+      { name = "FRAUDFLOW_GROQ_MODEL", value = var.groq_model },
+      { name = "FRAUDFLOW_AUTH_ENABLED", value = local.dashboard_auth_enabled ? "true" : "false" },
+      { name = "FRAUDFLOW_AUTH_REDIRECT_URI", value = (var.enable_dashboard_service && var.publish_dashboard) ? "https://${aws_cloudfront_distribution.dashboard[0].domain_name}/oauth2callback" : "https://dashboard-disabled.invalid/oauth2callback" },
+      { name = "FRAUDFLOW_COGNITO_CLIENT_ID", value = var.enable_dashboard_service ? aws_cognito_user_pool_client.dashboard[0].id : "disabled" },
+      { name = "FRAUDFLOW_COGNITO_METADATA_URL", value = var.enable_dashboard_service ? "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.dashboard[0].id}/.well-known/openid-configuration" : "https://cognito-idp.${var.aws_region}.amazonaws.com/disabled/.well-known/openid-configuration" },
       { name = "AWS_REGION", value = var.aws_region },
     ]
+    secrets = concat(
+      var.investigation_llm_mode == "groq" ? [
+        { name = "GROQ_API_KEY", valueFrom = aws_secretsmanager_secret.groq[0].arn },
+      ] : [],
+      local.dashboard_auth_enabled ? [
+        { name = "FRAUDFLOW_COGNITO_CLIENT_SECRET", valueFrom = aws_secretsmanager_secret.dashboard_auth_client_secret[0].arn },
+        { name = "FRAUDFLOW_AUTH_COOKIE_SECRET", valueFrom = aws_secretsmanager_secret.dashboard_auth_cookie_secret[0].arn },
+      ] : [],
+    )
     healthCheck = {
       command     = ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)\""]
       interval    = 30
@@ -185,6 +247,13 @@ resource "aws_ecs_task_definition" "dashboard" {
   }])
 
   tags = local.common_tags
+
+  lifecycle {
+    precondition {
+      condition     = !var.enable_dashboard_auth || var.enable_dashboard_service
+      error_message = "Enable the dashboard service before enabling Cognito authentication."
+    }
+  }
 }
 
 resource "aws_ecs_service" "dashboard" {
@@ -196,6 +265,12 @@ resource "aws_ecs_service" "dashboard" {
   desired_count   = 1
   launch_type     = "FARGATE"
 
+  load_balancer {
+    target_group_arn = aws_lb_target_group.dashboard[0].arn
+    container_name   = "dashboard"
+    container_port   = 8501
+  }
+
   network_configuration {
     subnets          = aws_subnet.dashboard_public[*].id
     security_groups  = [aws_security_group.dashboard.id]
@@ -205,8 +280,11 @@ resource "aws_ecs_service" "dashboard" {
   health_check_grace_period_seconds = 90
   depends_on = [
     aws_iam_role_policy_attachment.ecs_execution,
+    aws_iam_role_policy.ecs_groq_secret,
+    aws_iam_role_policy.ecs_dashboard_auth_secrets,
     aws_iam_role_policy.ecs_dashboard,
     aws_sagemaker_endpoint.fraud,
+    aws_lb_listener.dashboard,
   ]
   tags = local.common_tags
 

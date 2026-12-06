@@ -4,7 +4,23 @@ primaryColor = "#0f766e"
 backgroundColor = "#f7f9fc"
 secondaryBackgroundColor = "#e9eff5"
 textColor = "#14263d"
+linkColor = "#0f766e"
+borderColor = "#d2dde8"
 font = "sans serif"
+baseRadius = "0.75rem"
+showWidgetBorder = true
+showSidebarBorder = true
+chartCategoricalColors = ["#0f766e", "#2563eb", "#d97706", "#7c3aed", "#dc2626", "#0891b2", "#475569"]
+dataframeHeaderBackgroundColor = "#18324f"
+dataframeHeaderTextColor = "#ffffff"
+
+[theme.sidebar]
+backgroundColor = "#12253b"
+secondaryBackgroundColor = "#1b3552"
+textColor = "#f8fafc"
+primaryColor = "#0f766e"
+linkColor = "#5eead4"
+borderColor = "#2b4562"
 
 [browser]
 gatherUsageStats = false

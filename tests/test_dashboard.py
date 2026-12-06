@@ -60,6 +60,56 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertTrue(app.error)
 
+    def test_investigation_center_selects_alert_and_explains_chat_setup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / 'history.sqlite3'
+            history = LocalHistory(db_path)
+            history.add({
+                'id': 'alert-ui-test',
+                'created_at': '2026-12-06T00:00:00+00:00',
+                'customer': 'C1',
+                'merchant': 'M1',
+                'amount': 900.0,
+                'step': 144,
+                'category': 'es_travel',
+                'risk_score': 0.9,
+                'threshold': 0.45,
+                'alert': True,
+                'model_version': 'test-model',
+                'investigation': {
+                    'status': 'completed',
+                    'backend': 'mock',
+                    'probable_cause': 'Montant inhabituel',
+                    'confidence': 'modérée',
+                    'explanation': 'Montant supérieur à l’historique disponible.',
+                    'recommendation': 'Faire examiner la transaction.',
+                    'indicators': {},
+                },
+            })
+            with patch.dict(os.environ, {
+                'FRAUDFLOW_DB_PATH': str(db_path),
+                'FRAUDFLOW_GROQ_CHAT_ENABLED': 'false',
+            }):
+                app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=30).run()
+
+            self.assertFalse(app.exception)
+            self.assertEqual(app.selectbox(key='investigation_alert').value, 'alert-ui-test')
+            self.assertTrue(any(
+                'Assistant conversationnel désactivé' in message.value
+                for message in app.info
+            ))
+
+            with patch.dict(os.environ, {
+                'FRAUDFLOW_DB_PATH': str(db_path),
+                'FRAUDFLOW_GROQ_CHAT_ENABLED': 'true',
+                'FRAUDFLOW_GROQ_MODEL': 'test-model',
+                'GROQ_API_KEY': 'gsk_test-key',
+            }):
+                app = AppTest.from_file(str(ROOT / 'app.py'), default_timeout=30).run()
+
+            self.assertFalse(app.exception)
+            self.assertEqual(len(app.chat_input), 1)
+
     def test_replay_order_retry_and_end(self):
         class Scorer:
             def score(self, row):

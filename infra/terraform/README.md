@@ -13,8 +13,9 @@ Lambda -> Groq -> DynamoDB. It scored 0.8364992737770081 against threshold
 `stop_reason=final_answer` and all five tools consulted. This validates one
 automatic alert scenario, not load, quota resilience or all possible conclusions.
 The local ignored tfvars now preserve `enable_investigation = true`.
-The ECS dashboard is deployed on Fargate and restricted to the configured
-client IPv4 `/32`. Its public address is dynamic, and HTTP has no TLS or login.
+The ECS dashboard is deployed on Fargate and currently restricted to its
+configured client IPv4 `/32`. Invite-only Cognito login and CloudFront HTTPS are
+implemented in Terraform but are not enabled in AWS yet.
 The running task and SageMaker endpoint incur ongoing charges.
 
 The investigation Lambda now supports `investigation_llm_mode = "groq"` as
@@ -25,6 +26,9 @@ weights or Groq SDK are packaged. Local tests and live AWS checks are separate.
 Terraform creates a Secrets Manager container and grants only this Lambda
 `GetSecretValue` on that ARN. It does not manage the secret value. Secrets Manager
 and AWS runtime usage may incur charges independently of Groq's account quota.
+When `investigation_llm_mode = "groq"`, the ECS execution role also receives
+`GetSecretValue` on the same secret so the dashboard can use Groq for alert chat.
+ECS injects the key at task startup; the key is not stored in Terraform state.
 
 Deployment sequence (preserve other existing settings):
 
@@ -87,6 +91,56 @@ returns `Operation not allowed`, so the Bedrock consumer stays disabled. ECS
 dashboard access is enabled only for the configured `/32`; the application
 still has no TLS or authentication.
 
+## Enabling invite-only dashboard login
+
+The dashboard uses Streamlit OIDC with an admin-created-only Cognito user pool.
+CloudFront supplies the stable HTTPS URL required by Cognito. During setup, the
+ALB accepts only the configured client IPv4 `/32`; after login is enabled, it
+accepts traffic only from CloudFront. The distribution is published separately
+so the app is not exposed before the authenticated task is ready.
+
+1. Keep `enable_dashboard_service = true`, set your own public IPv4 `/32` in
+   `dashboard_allowed_cidr`, and apply a reviewed plan with
+   `enable_dashboard_auth = false` and `publish_dashboard = false`. This creates
+   the ALB, disabled CloudFront distribution, Cognito pool/client and empty
+   Secrets Manager containers. It does not publish an open link.
+2. Read `dashboard_cognito_user_pool_id`, `dashboard_cognito_client_id`,
+   `dashboard_auth_client_secret_arn`, and `dashboard_auth_cookie_secret_arn`
+   from Terraform outputs. From the repository root, store the OIDC and random
+   cookie secrets without printing their values:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\configure_dashboard_auth.py `
+     --profile fraudflow `
+     --user-pool-id "<user-pool-id>" `
+     --client-id "<client-id>" `
+     --client-secret-arn "<client-secret-arn>" `
+     --cookie-secret-arn "<cookie-secret-arn>"
+   ```
+
+3. Build and deploy the dashboard image containing the OIDC login code using the
+   `Deploy dashboard to ECS` GitHub Actions workflow. Keep CloudFront publishing
+   disabled during this rollout.
+4. Set `enable_dashboard_auth = true` while keeping `publish_dashboard = false`.
+   Review and apply the plan, then confirm the ECS task is healthy. This switches
+   the ALB origin to CloudFront-only access and enables login, while the public
+   distribution remains disabled.
+5. Invite only intended users with Cognito's **Create user** action in the
+   console or `aws cognito-idp admin-create-user`. Self-registration is disabled;
+   the invited user receives a temporary password by email.
+6. Only after the login code and invited user are ready, set
+   `publish_dashboard = true`, review and apply the plan, then share
+   `terraform output -raw dashboard_url`. Share the CloudFront HTTPS URL, not
+   task public IPs or port 8501.
+
+To close public access, set `publish_dashboard = false` and apply. To remove
+authentication, close CloudFront first, then disable `enable_dashboard_auth`.
+The ALB, CloudFront distribution, Cognito, Secrets Manager and data transfer can
+incur additional AWS charges. Academy policies may deny some resources; do not
+apply an unreviewed full-stack plan to work around a denial.
+The Cognito app-client secret is a computed Terraform value; keep the local state
+private and encrypted, and never commit or share the state or plan files.
+
 ## What Terraform manages
 
 - Private ECR repositories for inference and dashboard images.
@@ -97,16 +151,22 @@ still has no TLS or authentication.
 - An optional SSM-managed EC2 producer that reads BankSim from encrypted S3 and
   sends transactions to SQS.
 - Zipped Lambda code, event-source mappings, scoped IAM roles/policies, log
-  groups, and basic Lambda error alarms.
+  groups, Lambda error alarms, and CloudWatch alarms for both SQS DLQs.
+- A shared SNS topic receives an alarm when either DLQ has a visible message.
+  Email subscriptions require a separate confirmation and are not managed in
+  Terraform because AWS email subscriptions remain pending until confirmed.
 - SageMaker model/endpoint and ECS/Fargate service behind explicit opt-in flags.
+- Optional ALB, CloudFront HTTPS distribution, invite-only Cognito user pool and
+  app client, and Secrets Manager containers for dashboard OIDC credentials.
 - A GitHub OIDC provider and a repository/branch-scoped role for dashboard deploys.
 
 Terraform uploads the model archive and packages Lambda source. When the EC2
 producer is enabled, it also uploads the local BankSim CSV to encrypted S3. It
 does not build or push Docker images as part of `terraform apply`. The manual
 GitHub Actions workflow builds and pushes an immutable image, registers a task
-definition revision and updates ECS using short-lived OIDC credentials. Neither
-Terraform nor the workflow configures HTTPS or authentication. The SageMaker
+definition revision and updates ECS using short-lived OIDC credentials.
+CloudFront provides viewer HTTPS when explicitly published; ALB-to-task origin
+traffic uses HTTP inside the VPC. The SageMaker
 endpoint and running Fargate task are billable; DynamoDB point-in-time recovery,
 network resources, SQS, logs, image storage and data transfer may also incur
 charges.
@@ -164,17 +224,39 @@ generated archive and Terraform state out of public locations.
    unauthenticated HTTP on port 8501; never expose it to `0.0.0.0/0`.
 4. The possible unmanaged Kinesis stream is not tracked by Terraform and will
    not be removed by this configuration. It is not part of the SQS pipeline.
-5. HTTPS/authentication, notifications, and remote encrypted Terraform state
-   remain future work.
+5. Remote encrypted Terraform state remains future work.
+
+## DLQ monitoring and SNS email alerts
+
+CloudWatch checks the visible-message count for both the transaction and
+investigation DLQs once per minute. One or more visible messages triggers an
+alarm notification to the shared SNS topic; an OK notification is sent when
+the DLQ clears. The topic ARN is available as
+`terraform output -raw dlq_alerts_topic_arn`.
+
+Subscribe an email address from PowerShell after applying Terraform:
+
+```powershell
+$topicArn = terraform output -raw dlq_alerts_topic_arn
+aws sns subscribe --profile fraudflow --region eu-north-1 `
+  --topic-arn $topicArn --protocol email `
+  --notification-endpoint "<your-email>"
+```
+
+Confirm the subscription using the AWS confirmation email. Terraform manages
+the topic, its CloudWatch publish policy and both alarms; email subscriptions
+are confirmed outside Terraform because AWS does not provide a manageable
+subscription ARN until the recipient confirms.
 
 ## EC2 BankSim replay
 
 The optional EC2 producer runs the Python simulation independently from the
 workstation. Terraform uploads `data/banksim.csv` and a small source archive to
-the private encrypted S3 bucket. The instance downloads them at boot, then runs
-100 transactions at one-second intervals by default. It has no inbound ports;
-use AWS Systems Manager Session Manager to inspect it. Its IAM role can only
-read those two S3 objects, send to the transaction queue, and use SSM.
+the private encrypted S3 bucket. The instance downloads the source at each
+service start and the dataset at boot. By default it sends 100 transactions at
+one-second intervals, then exits. It has no inbound ports; use AWS Systems
+Manager Session Manager to inspect it. Its IAM role can only read the producer
+S3 objects, send to the transaction queue, and use SSM.
 
 After reauthenticating the AWS CLI and confirming the current account and region,
 keep the active SQS/SageMaker/investigation flags in the local ignored
@@ -183,13 +265,20 @@ keep the active SQS/SageMaker/investigation flags in the local ignored
 ```hcl
 enable_ec2_producer = true
 producer_limit      = 100
+producer_repeat     = false
 ```
 
-Run a plan first and make sure it does not replace or destroy existing resources.
-Then apply the reviewed plan. The EC2 instance uses `t3.micro`, a 12 GiB encrypted
-gp3 root disk, and a public IPv4 address for outbound HTTPS to AWS APIs and
-Amazon Linux package repositories. These resources can consume account credits.
-The source dataset is approximately 49 MB and is uploaded to S3 by Terraform.
+For continuous replay, use `producer_limit = 0` and `producer_repeat = true`.
+The deployed producer is currently configured this way and runs at one
+transaction per second.
+This has no automatic stopping condition and incurs ongoing AWS usage; stop the
+systemd service when finished. Run a plan first and make sure it does not replace
+or destroy existing resources. User-data changes update the instance in place to
+preserve its encrypted root disk and local checkpoint. Then apply the reviewed
+plan. The EC2 instance uses `t3.micro`, a 12 GiB encrypted gp3 root disk, and a
+public IPv4 address for outbound HTTPS to AWS APIs and Amazon Linux package
+repositories. These resources can consume account credits. The source dataset
+is approximately 49 MB and is uploaded to S3 by Terraform.
 
 Read progress and completion in Systems Manager Session Manager:
 
@@ -199,15 +288,62 @@ sudo journalctl -u fraudflow-producer --no-pager
 ```
 
 The checkpoint is stored on the instance's encrypted root disk. If the process
-or instance restarts, the same IDs/payloads are retried and the producer resumes
-without restarting the run. This demo instance has completed its 100-message
-run and is stopped. Start it from the EC2 console to resume the configured
-systemd service; with the current limit already met, it will exit without
-re-sending transactions. After logs report `status=completed`, stop the instance
-to stop compute charges; its EBS disk remains billable until terminated. Keep
+or instance restarts, the same pending ID/payload is retried and the producer
+resumes at its last saved row. In repeat mode, a persisted cycle number makes
+each new replay pass use distinct transaction IDs while retries within a pass
+retain the same ID. Stop or resume the producer with:
+
+```bash
+sudo systemctl stop fraudflow-producer
+sudo systemctl start fraudflow-producer
+sudo systemctl status fraudflow-producer
+sudo journalctl -u fraudflow-producer --no-pager
+```
+
+Stopping the service pauses replay but leaves EC2 running; stop the instance to
+stop compute charges. Its EBS disk remains billable until terminated. Keep
 `enable_ec2_producer = true` in Terraform variables while the instance should
 remain managed—setting it false and applying will destroy the instance and its
 local checkpoint.
+
+## Synthetic investigation scenarios in AWS
+
+The local `data/investigation_synthetic.indicators.csv` includes expected cause
+labels for offline evaluation. Never send those labels to Groq. Package the
+transaction features and indicator evidence into a sanitized artifact instead:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.package_investigation_scenarios
+```
+
+Set `enable_synthetic_investigation_scenarios = true` in the ignored
+`terraform.tfvars`, then review and apply the Terraform plan. Terraform uploads
+`artifacts/aws/investigation_scenarios.jsonl` to the private, AES256-encrypted
+S3 bucket. The detection Lambda stores only the validated indicators with a
+synthetic scenario that it scores and flags; the investigation Lambda uses
+those indicators as evidence, without seeing the expected-cause labels.
+
+To send one zero-based scenario without running anything on the workstation,
+start an AWS Systems Manager Session Manager session to the EC2 producer from
+the AWS Console. Replace `<index>` with the zero-based scenario number, then
+run these commands in that EC2 session:
+
+```bash
+sudo mkdir -p /opt/fraudflow/scenario
+sudo aws s3 cp s3://fraudflow-model-042916801339-eu-north-1/producer/code.zip /tmp/fraudflow-producer-code.zip --region eu-north-1
+sudo unzip -o /tmp/fraudflow-producer-code.zip -d /opt/fraudflow/scenario
+cd /opt/fraudflow/scenario
+sudo -u fraudflow env PYTHONPATH=/opt/fraudflow/scenario \
+  /opt/fraudflow/.venv/bin/python -m fraudflow.aws_scenario_producer \
+  --scenario-index <index> \
+  --bucket fraudflow-model-042916801339-eu-north-1 \
+  --queue-url https://sqs.eu-north-1.amazonaws.com/042916801339/fraudflow-transactions \
+  --region eu-north-1
+```
+
+The test transaction must exceed the SageMaker alert threshold for the Groq
+investigation to run. The local expected-cause labels remain available for
+evaluation only; they are not uploaded or sent to AWS.
 
 The inference image must use a single-platform Docker manifest without BuildKit
 provenance; SageMaker rejects the OCI image index produced by default attestations.
@@ -272,6 +408,5 @@ may continue to incur charges.
   Terraform does not silently substitute a broad LabRole.
 - Terraform state is local by default. Do not commit `.terraform/`, state files,
   plans, AWS credentials, or model/customer data. No remote state is configured.
-- The dashboard service has no TLS, authentication, stable public address, or
-  ALB. Do not expose it broadly. The dashboard ingress is limited to one
-  configured IPv4 `/32`.
+- Dashboard authentication and CloudFront are opt-in. Before enabling them,
+  keep direct dashboard ingress limited to one configured IPv4 `/32`.

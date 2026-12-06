@@ -127,6 +127,41 @@ class AgenticTests(unittest.TestCase):
         self.assertNotIn('alert', result)
         self.assertEqual(DECISION['risk_score'], .9)
 
+    def test_synthetic_scenario_uses_validated_precomputed_indicators(self):
+        from fraudflow.scenario_context import INDICATOR_FIELDS
+        values = {field: None for field in INDICATOR_FIELDS}
+        values.update({
+            "history_count": 10,
+            "mean_amount": 50,
+            "amount_ratio": 4,
+            "merchant_history_count": 0,
+            "merchant_mean_amount": None,
+            "prior_mean_risk": 0.1,
+            "prior_high_risk_rate_at_0_5": 0,
+            "merchant_mean_risk": None,
+            "transactions_last_hour": 6,
+            "auth_failures_24h": 4,
+            "new_merchant": True,
+            "new_category": False,
+            "unknown_device": True,
+            "unknown_ip": True,
+            "geographic_anomaly": False,
+        })
+        llm = ScriptedLLM([
+            call('get_customer_history'),
+            final(['unusual_amount'], ['get_customer_history']),
+        ])
+        result = run_investigation(
+            llm,
+            DECISION,
+            TX,
+            {"synthetic": True},
+            precomputed_indicators=values,
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["indicators"]["amount_ratio"], 4)
+        self.assertEqual(result["context_source"], "synthetic")
+
     def test_sqlite_is_read_only_and_loaded_only_on_tool_request(self):
         with tempfile.TemporaryDirectory() as temp:
             history = LocalHistory(Path(temp)/'history.db')

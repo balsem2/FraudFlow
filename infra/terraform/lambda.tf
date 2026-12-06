@@ -11,6 +11,10 @@ data "archive_file" "detection" {
     filename = "fraudflow/contract.py"
   }
   source {
+    content  = file("${path.module}/../../fraudflow/scenario_context.py")
+    filename = "fraudflow/scenario_context.py"
+  }
+  source {
     content  = file("${path.module}/../../fraudflow/lambda_detection.py")
     filename = "fraudflow/lambda_detection.py"
   }
@@ -27,6 +31,10 @@ data "archive_file" "investigation" {
   source {
     content  = file("${path.module}/../../fraudflow/investigation.py")
     filename = "fraudflow/investigation.py"
+  }
+  source {
+    content  = file("${path.module}/../../fraudflow/scenario_context.py")
+    filename = "fraudflow/scenario_context.py"
   }
   source {
     content  = file("${path.module}/../../fraudflow/agentic_investigation.py")

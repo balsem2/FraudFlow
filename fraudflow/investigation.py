@@ -4,6 +4,8 @@ import json
 import math
 import os
 
+from fraudflow.scenario_context import validate_investigation_indicators
+
 CAUSES = {
     'unusual_amount': 'montant inhabituel',
     'new_merchant': 'nouveau commerçant',
@@ -161,13 +163,31 @@ class FraudInvestigationAgent:
     def __init__(self, llm=None):
         self.llm = llm or MockLLM()
 
-    def investigate(self, decision, transaction, context=None, model_factors=None):
+    def investigate(
+        self,
+        decision,
+        transaction,
+        context=None,
+        model_factors=None,
+        precomputed_indicators=None,
+    ):
         if not decision.get('alert'):
             raise ValueError('Investigation réservée aux transactions signalées.')
         if hasattr(self.llm, 'step'):
             from fraudflow.agentic_investigation import run_investigation
-            return run_investigation(self.llm, decision, transaction, context, model_factors)
-        values = indicators(transaction, context)
+            return run_investigation(
+                self.llm,
+                decision,
+                transaction,
+                context,
+                model_factors,
+                precomputed_indicators=precomputed_indicators,
+            )
+        values = (
+            validate_investigation_indicators(precomputed_indicators)
+            if precomputed_indicators is not None
+            else indicators(transaction, context)
+        )
         candidates = probable_causes(values)
         factors = [{'feature': f['feature'], 'importance': float(f['importance'])}
                    for f in (model_factors or []) if f.get('feature') in

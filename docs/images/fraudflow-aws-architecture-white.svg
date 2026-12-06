@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1350" viewBox="0 0 2200 1350" role="img" aria-labelledby="title description">
+  <title id="title">FraudFlow - Architecture AWS</title>
+  <desc id="description">Architecture FraudFlow sur fond blanc: scenarios S3 lances depuis EC2 via Systems Manager, flux SQS vers Lambda, SageMaker, DynamoDB, dashboard ECS Fargate et investigation Groq.</desc>
+  <defs>
+    <marker id="arrow-blue" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0 0 L12 6 L0 12 Z" fill="#2878bd"/>
+    </marker>
+    <marker id="arrow-orange" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0 0 L12 6 L0 12 Z" fill="#dc8b16"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0 0 L12 6 L0 12 Z" fill="#21836d"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0 0 L12 6 L0 12 Z" fill="#c74a4a"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #17283e; }
+      .title { font-size: 43px; font-weight: 750; }
+      .subtitle { font-size: 21px; fill: #53677d; }
+      .section { font-size: 17px; font-weight: 750; fill: #52667d; letter-spacing: 1.8px; }
+      .service { font-size: 20px; font-weight: 750; }
+      .detail { font-size: 15px; fill: #52667d; }
+      .small { font-size: 14px; fill: #52667d; }
+      .label { font-size: 14px; font-weight: 650; fill: #52667d; }
+      .card { fill: #fff; stroke: #ccd7e2; stroke-width: 2; }
+      .orange-card { fill: #fffaf1; stroke: #e4b66e; stroke-width: 2; }
+      .blue-card { fill: #f5f9ff; stroke: #8db4dc; stroke-width: 2; }
+      .green-card { fill: #f2faf7; stroke: #8fc2b2; stroke-width: 2; }
+      .purple-card { fill: #faf6ff; stroke: #b19ad6; stroke-width: 2; }
+      .red-card { fill: #fff7f6; stroke: #dfa09a; stroke-width: 2; }
+      .boundary { fill: #fff; stroke: #aebdcd; stroke-width: 2.5; }
+      .solid-blue { fill: none; stroke: #2878bd; stroke-width: 3; marker-end: url(#arrow-blue); }
+      .solid-orange { fill: none; stroke: #dc8b16; stroke-width: 3; marker-end: url(#arrow-orange); }
+      .solid-green { fill: none; stroke: #21836d; stroke-width: 3; marker-end: url(#arrow-green); }
+      .solid-red { fill: none; stroke: #c74a4a; stroke-width: 3; marker-end: url(#arrow-red); }
+      .dashed-orange { fill: none; stroke: #dc8b16; stroke-width: 3; stroke-dasharray: 9 8; marker-end: url(#arrow-orange); }
+      .dashed-blue { fill: none; stroke: #2878bd; stroke-width: 3; stroke-dasharray: 9 8; marker-end: url(#arrow-blue); }
+      .dashed-red { fill: none; stroke: #c74a4a; stroke-width: 3; stroke-dasharray: 8 8; marker-end: url(#arrow-red); }
+    </style>
+  </defs>
+
+  <rect width="2200" height="1350" fill="#fff"/>
+  <text x="70" y="76" class="title">FraudFlow | Architecture AWS actuelle</text>
+  <text x="72" y="116" class="subtitle">eu-north-1  •  SQS + SageMaker + DynamoDB  •  investigation Groq  •  scenarios lances depuis EC2 / SSM</text>
+
+  <rect x="58" y="150" width="1710" height="1130" rx="26" class="boundary"/>
+  <text x="92" y="190" class="section">AWS CLOUD — FRAUDFLOW</text>
+  <rect x="1530" y="166" width="195" height="38" rx="19" fill="#f3f6fa" stroke="#cbd6e2"/>
+  <text x="1627" y="191" text-anchor="middle" class="small">Region eu-north-1</text>
+
+  <text x="92" y="237" class="section">FLUX TRANSACTIONNEL</text>
+
+  <rect x="100" y="265" width="215" height="145" rx="18" class="orange-card"/>
+  <circle cx="143" cy="311" r="25" fill="#e99a19"/>
+  <path d="M130 303 H156 L153 322 H133 Z M128 300 H158" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+  <text x="178" y="309" class="service">Amazon S3</text>
+  <text x="125" y="357" class="detail">BankSim + code + modele</text>
+  <text x="125" y="381" class="detail">scenarios JSONL sans labels</text>
+
+  <rect x="375" y="265" width="215" height="145" rx="18" class="card"/>
+  <circle cx="418" cy="311" r="25" fill="#4d6b8c"/>
+  <rect x="403" y="300" width="30" height="9" rx="2" fill="none" stroke="#fff" stroke-width="2.5"/>
+  <rect x="403" y="314" width="30" height="9" rx="2" fill="none" stroke="#fff" stroke-width="2.5"/>
+  <circle cx="408" cy="304.5" r="1.5" fill="#fff"/>
+  <circle cx="408" cy="318.5" r="1.5" fill="#fff"/>
+  <text x="453" y="309" class="service">Amazon EC2</text>
+  <text x="400" y="357" class="detail">Producteur BankSim</text>
+  <text x="400" y="381" class="detail">runner scenarios on-demand</text>
+
+  <rect x="650" y="265" width="215" height="145" rx="18" class="orange-card"/>
+  <circle cx="693" cy="311" r="25" fill="#e99a19"/>
+  <path d="M681 301 H705 M681 311 H705 M681 321 H705" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="678" cy="301" r="2" fill="#fff"/>
+  <circle cx="678" cy="311" r="2" fill="#fff"/>
+  <circle cx="678" cy="321" r="2" fill="#fff"/>
+  <text x="728" y="309" class="service">Amazon SQS</text>
+  <text x="675" y="357" class="detail">file transactions</text>
+  <text x="675" y="381" class="detail">+ DLQ transactions</text>
+
+  <rect x="925" y="265" width="225" height="145" rx="18" class="blue-card"/>
+  <circle cx="968" cy="311" r="25" fill="#9c3dba"/>
+  <text x="968" y="320" text-anchor="middle" font-size="31" font-weight="700" fill="#fff">λ</text>
+  <text x="1003" y="309" class="service">Lambda</text>
+  <text x="950" y="357" class="detail">validation + detection</text>
+  <text x="950" y="381" class="detail">score + routage alertes</text>
+
+  <rect x="1210" y="265" width="225" height="145" rx="18" class="green-card"/>
+  <circle cx="1253" cy="311" r="25" fill="#21836d"/>
+  <path d="M1240 322 V302 H1266 V322 M1245 317 L1251 311 L1256 315 L1262 306" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1288" y="309" class="service">SageMaker</text>
+  <text x="1235" y="357" class="detail">endpoint XGBoost</text>
+  <text x="1235" y="381" class="detail">pretraitement + score</text>
+
+  <rect x="1495" y="265" width="225" height="145" rx="18" class="green-card"/>
+  <circle cx="1538" cy="311" r="25" fill="#2878bd"/>
+  <path d="M1525 304 C1525 299 1551 299 1551 304 V319 C1551 324 1525 324 1525 319 Z M1525 304 C1525 309 1551 309 1551 304 M1525 311 C1525 316 1551 316 1551 311" fill="none" stroke="#fff" stroke-width="2.3"/>
+  <text x="1573" y="309" class="service">DynamoDB</text>
+  <text x="1520" y="357" class="detail">transactions + scores</text>
+  <text x="1520" y="381" class="detail">indicateurs + investigations</text>
+
+  <path d="M315 338 H366" class="solid-blue"/>
+  <path d="M590 338 H641" class="solid-blue"/>
+  <path d="M865 338 H916" class="solid-blue"/>
+  <path d="M1150 338 H1201" class="solid-blue"/>
+  <path d="M1215 395 V438 H1055 V416" class="dashed-blue"/>
+  <path d="M1040 411 V472 H1605 V416" class="solid-green"/>
+  <text x="1324" y="463" text-anchor="middle" class="label">Lambda persiste le score dans DynamoDB</text>
+
+  <rect x="375" y="155" width="215" height="76" rx="16" class="blue-card"/>
+  <circle cx="414" cy="193" r="22" fill="#2878bd"/>
+  <path d="M404 187 L411 193 L404 199 M416 200 H425" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="448" y="190" class="service">Systems Manager</text>
+  <text x="448" y="212" class="small">Session Manager</text>
+  <path d="M483 235 V258" class="dashed-blue"/>
+  <text x="505" y="252" class="small">commande AWS Console</text>
+
+  <path d="M207 412 V520 H452 V418" class="dashed-orange"/>
+  <text x="310" y="509" text-anchor="middle" class="label">scenario S3 lu a la demande</text>
+
+  <text x="92" y="555" class="section">INVESTIGATION DES ALERTES</text>
+
+  <rect x="750" y="590" width="220" height="138" rx="18" class="orange-card"/>
+  <circle cx="793" cy="635" r="25" fill="#e99a19"/>
+  <path d="M781 625 H805 M781 635 H805 M781 645 H805" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  <text x="828" y="633" class="service">SQS FIFO</text>
+  <text x="775" y="681" class="detail">alertes + DLQ</text>
+  <text x="775" y="705" class="detail">deduplication active</text>
+
+  <rect x="1060" y="590" width="250" height="138" rx="18" class="blue-card"/>
+  <circle cx="1103" cy="635" r="25" fill="#9c3dba"/>
+  <text x="1103" y="644" text-anchor="middle" font-size="31" font-weight="700" fill="#fff">λ</text>
+  <text x="1138" y="633" class="service">Lambda</text>
+  <text x="1085" y="681" class="detail">investigation</text>
+  <text x="1085" y="705" class="detail">indicateurs sans labels</text>
+
+  <rect x="1850" y="590" width="270" height="138" rx="18" class="card"/>
+  <circle cx="1895" cy="635" r="25" fill="#282d36"/>
+  <path d="M1884 635 L1891 628 L1898 642 L1905 635" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1930" y="633" class="service">Groq API</text>
+  <text x="1875" y="681" class="detail">LLM externe a AWS</text>
+  <text x="1875" y="705" class="detail">cle depuis Secrets Manager</text>
+
+  <path d="M1040 412 V500 H860 V583" class="solid-orange"/>
+  <text x="894" y="494" class="label">si alerte</text>
+  <path d="M970 659 H1051" class="solid-blue"/>
+  <path d="M1310 659 H1842" class="solid-blue"/>
+  <text x="1580" y="641" text-anchor="middle" class="label">HTTPS / investigation Groq</text>
+  <path d="M1185 583 V505 H1605 V418" class="solid-green"/>
+  <text x="1396" y="495" text-anchor="middle" class="label">resultat d'investigation</text>
+
+  <rect x="1060" y="790" width="250" height="100" rx="18" class="purple-card"/>
+  <circle cx="1103" cy="840" r="25" fill="#6e52a3"/>
+  <circle cx="1103" cy="840" r="12" fill="none" stroke="#fff" stroke-width="3"/>
+  <path d="M1113 849 L1122 858" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  <text x="1138" y="838" class="service">Secrets Manager</text>
+  <text x="1085" y="872" class="detail">secret API Groq</text>
+  <path d="M1185 728 V782" class="dashed-blue"/>
+
+  <rect x="1450" y="790" width="270" height="110" rx="18" class="green-card"/>
+  <circle cx="1495" cy="838" r="25" fill="#21836d"/>
+  <path d="M1482 835 L1495 827 L1508 835 L1495 843 Z M1482 835 V849 L1495 857 L1508 849 V835 M1495 843 V857" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>
+  <text x="1530" y="838" class="service">ECS / Fargate</text>
+  <text x="1475" y="876" class="detail">dashboard Streamlit</text>
+  <path d="M1605 412 V780" class="solid-green"/>
+  <text x="1625" y="748" class="label">lecture / historique</text>
+
+  <text x="92" y="951" class="section">DLQ ET NOTIFICATIONS</text>
+  <rect x="170" y="980" width="300" height="132" rx="18" class="red-card"/>
+  <circle cx="215" cy="1028" r="25" fill="#c74a4a"/>
+  <path d="M202 1040 L212 1028 L219 1034 L230 1018" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="250" y="1026" class="service">CloudWatch</text>
+  <text x="195" y="1072" class="detail">alarmes des deux DLQ</text>
+  <text x="195" y="1096" class="detail">surveillance des erreurs</text>
+
+  <rect x="570" y="980" width="270" height="132" rx="18" class="orange-card"/>
+  <circle cx="615" cy="1028" r="25" fill="#e99a19"/>
+  <path d="M603 1037 Q615 1026 627 1037 M607 1030 Q615 1023 623 1030 M612 1023 Q615 1020 618 1023" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/>
+  <text x="650" y="1026" class="service">Amazon SNS</text>
+  <text x="595" y="1072" class="detail">topic alertes DLQ</text>
+  <text x="595" y="1096" class="detail">email a confirmer</text>
+
+  <path d="M757 412 V910 H320 V972" class="dashed-red"/>
+  <path d="M860 730 V925 H320 V972" class="dashed-red"/>
+  <path d="M470 1046 H561" class="solid-red"/>
+
+  <rect x="905" y="980" width="750" height="132" rx="18" fill="#f7f9fc" stroke="#d3dce6" stroke-width="2"/>
+  <text x="940" y="1023" class="service">A retenir</text>
+  <text x="940" y="1062" class="detail">• Execution et donnees AWS; scenario demarre depuis EC2 via SSM.</text>
+  <text x="940" y="1088" class="detail">• Les causes attendues ne sont jamais envoyees a Groq.</text>
+
+  <line x1="1835" y1="850" x2="1895" y2="850" stroke="#2878bd" stroke-width="3" marker-end="url(#arrow-blue)"/>
+  <text x="1910" y="856" class="small">flux transactionnel</text>
+  <line x1="1835" y1="890" x2="1895" y2="890" stroke="#dc8b16" stroke-width="3" stroke-dasharray="9 8" marker-end="url(#arrow-orange)"/>
+  <text x="1910" y="896" class="small">scenario lance sur AWS</text>
+  <line x1="1835" y1="930" x2="1895" y2="930" stroke="#21836d" stroke-width="3" marker-end="url(#arrow-green)"/>
+  <text x="1910" y="936" class="small">ecriture / lecture DynamoDB</text>
+  <line x1="1835" y1="970" x2="1895" y2="970" stroke="#c74a4a" stroke-width="3" stroke-dasharray="8 8" marker-end="url(#arrow-red)"/>
+  <text x="1910" y="976" class="small">monitoring DLQ</text>
+  <text x="80" y="1250" class="small">Les fleches et icones illustrent les services AWS utilises; Groq est un fournisseur externe.</text>
+</svg>

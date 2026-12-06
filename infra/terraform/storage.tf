@@ -74,3 +74,26 @@ resource "aws_s3_object" "model_artifact" {
     aws_s3_bucket_server_side_encryption_configuration.model_artifacts,
   ]
 }
+
+resource "aws_s3_object" "investigation_scenarios" {
+  count = var.enable_synthetic_investigation_scenarios ? 1 : 0
+
+  bucket                 = aws_s3_bucket.model_artifacts.id
+  key                    = "investigation/synthetic-scenarios.jsonl"
+  source                 = "${path.module}/../../artifacts/aws/investigation_scenarios.jsonl"
+  source_hash            = filemd5("${path.module}/../../artifacts/aws/investigation_scenarios.jsonl")
+  server_side_encryption = "AES256"
+  content_type           = "application/x-ndjson"
+
+  depends_on = [
+    aws_s3_bucket_public_access_block.model_artifacts,
+    aws_s3_bucket_server_side_encryption_configuration.model_artifacts,
+  ]
+
+  lifecycle {
+    precondition {
+      condition     = var.enable_sqs_processing && var.enable_investigation
+      error_message = "Synthetic investigation scenarios require the SQS pipeline and investigation consumer."
+    }
+  }
+}

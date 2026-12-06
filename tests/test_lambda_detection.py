@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from fraudflow.lambda_detection import handler
+from fraudflow.scenario_context import INDICATOR_FIELDS
 
 
 class FakeRuntime:
@@ -40,6 +41,20 @@ class FakeQueue:
 
 
 class DetectionLambdaTests(unittest.TestCase):
+    def investigation_indicators(self):
+        return {
+            field: (
+                True if field in {"new_merchant", "unknown_device", "unknown_ip"}
+                else False if field in {"new_category", "geographic_anomaly"}
+                else 0 if field in {
+                    "history_count", "merchant_history_count", "transactions_last_hour",
+                    "auth_failures_24h",
+                }
+                else None
+            )
+            for field in INDICATOR_FIELDS
+        }
+
     def transaction(self):
         return {
             "transaction_id": "tx-1",
@@ -105,6 +120,64 @@ class DetectionLambdaTests(unittest.TestCase):
             result = handler(event, None)
 
         self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "message-2"}]})
+        self.assertEqual(runtime.calls, [])
+        self.assertEqual(table.items, [])
+
+    def test_synthetic_scenario_persists_indicators_but_not_expected_causes(self):
+        runtime = FakeRuntime()
+        table = FakeTable()
+        queue = FakeQueue()
+        transaction = self.transaction()
+        indicators = self.investigation_indicators()
+        payload = {
+            "scenario_version": 1,
+            "synthetic_scenario": True,
+            "transaction_id": transaction["transaction_id"],
+            "transaction": transaction,
+            "investigation_indicators": indicators,
+        }
+        event = {"Records": [{"messageId": "scenario-1", "body": json.dumps(payload)}]}
+        environment = {
+            "FRAUDFLOW_TABLE_NAME": "transactions",
+            "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
+        }
+        with patch.dict("os.environ", environment), patch(
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+        ):
+            result = handler(event, None)
+
+        self.assertEqual(result, {"batchItemFailures": []})
+        self.assertTrue(table.items[0]["synthetic_scenario"])
+        self.assertEqual(set(table.items[0]["investigation_indicators"]), INDICATOR_FIELDS)
+        self.assertNotIn("investigation_cause", table.items[0])
+        self.assertEqual(json.loads(queue.messages[0]["MessageBody"]), {"transaction_id": "tx-1"})
+
+    def test_synthetic_scenario_rejects_cause_label(self):
+        runtime = FakeRuntime()
+        table = FakeTable()
+        queue = FakeQueue()
+        transaction = self.transaction()
+        payload = {
+            "scenario_version": 1,
+            "synthetic_scenario": True,
+            "transaction_id": transaction["transaction_id"],
+            "transaction": transaction,
+            "investigation_indicators": self.investigation_indicators(),
+            "investigation_cause": ["account_takeover"],
+        }
+        event = {"Records": [{"messageId": "scenario-label", "body": json.dumps(payload)}]}
+        environment = {
+            "FRAUDFLOW_TABLE_NAME": "transactions",
+            "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
+        }
+        with patch.dict("os.environ", environment), patch(
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+        ):
+            result = handler(event, None)
+
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "scenario-label"}]})
         self.assertEqual(runtime.calls, [])
         self.assertEqual(table.items, [])
 

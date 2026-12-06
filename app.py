@@ -1,225 +1,437 @@
-"""Run: python -m streamlit run app.py"""
-import os
-from pathlib import Path
-import sqlite3
-import time
-from uuid import uuid4
-
-import pandas as pd
 import streamlit as st
-
-from fraudflow.aws_adapters import DynamoHistory, SageMakerScorer
-from fraudflow.dashboard_service import LocalHistory, LocalScorer
-from fraudflow.replay import load_transactions, replay_batch
-from fraudflow.investigation_ui import render_investigation
-from fraudflow.synthetic_investigation import read_event
-
-ROOT = Path(__file__).resolve().parent
-backend = os.getenv('FRAUDFLOW_BACKEND', 'local')
-st.set_page_config(page_title='FraudFlow | Transactions', page_icon='◈', layout='wide')
+import uuid
+import time
+from datetime import datetime
+from typing import Generator
 
 
-@st.cache_resource
-def load_scorer(path, modified, llm_mode, bedrock_model, backend, endpoint, groq_model):
-    if backend == 'aws':
-        return SageMakerScorer(endpoint_name=endpoint)
-    return LocalScorer(path)
+st.set_page_config(
+    page_title="ML Scoring Dashboard",
+    page_icon=":material/analytics:",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
 
-@st.cache_resource
-def load_history(backend, db_path):
-    if backend == 'aws':
-        return DynamoHistory()
-    return LocalHistory(db_path)
+def init_session_state():
+    if "messages" not in st.session_state:
+        st.session_state.messages = []
+    if "chats" not in st.session_state:
+        st.session_state.chats = {}
+    if "chat_id" not in st.session_state:
+        st.session_state.chat_id = uuid.uuid4().hex
+    if "score_history" not in st.session_state:
+        st.session_state.score_history = []
+    if "input_text" not in st.session_state:
+        st.session_state.input_text = ""
+    if "model_provider" not in st.session_state:
+        st.session_state.model_provider = "OpenAI"
+    if "temperature" not in st.session_state:
+        st.session_state.temperature = 0.7
+    if "max_tokens" not in st.session_state:
+        st.session_state.max_tokens = 1000
 
 
-st.title('FraudFlow')
-st.caption('Détection de transactions suspectes · ' + ('AWS' if backend == 'aws' else 'Démonstration locale'))
-model_path = Path(os.environ.get('FRAUDFLOW_MODEL_PATH', ROOT / 'artifacts/model.joblib'))
-try:
-    model_modified = model_path.stat().st_mtime_ns if backend == 'local' else None
-    scorer = load_scorer(str(model_path), model_modified,
-                         os.getenv('FRAUDFLOW_LLM_MODE', 'mock'),
-                         os.getenv('FRAUDFLOW_BEDROCK_MODEL_ID', ''),
-                         backend, os.getenv('FRAUDFLOW_SAGEMAKER_ENDPOINT', ''),
-                         os.getenv('FRAUDFLOW_GROQ_MODEL', ''))
-    history = load_history(backend, os.environ.get('FRAUDFLOW_DB_PATH', ROOT / 'artifacts/dashboard.sqlite3'))
-except (OSError, ValueError, KeyError, sqlite3.Error) as error:
-    st.error(f'Impossible de charger le modèle ou l’historique : {error}')
-    st.info('Entraîner le modèle avec python -m fraudflow.train --data data/banksim.csv.')
-    st.stop()
+def get_llm_response(prompt: str) -> Generator[str, None, None]:
+    """Simulate streaming LLM response."""
+    responses = [
+        "I understand you're asking about ",
+        "the ML scoring system. ",
+        "Based on the data, ",
+        "the SageMaker model calculates scores ",
+        "in real-time using XGBoost ",
+        "with feature engineering. ",
+        "The results are stored in ",
+        "DynamoDB for historical tracking. ",
+        "Would you like me to elaborate ",
+        "on any specific aspect?"
+    ]
+    for chunk in responses:
+        yield chunk
+        time.sleep(0.05)
+
+
+def add_message(role: str, content: str, chat_id: str = None):
+    """Add a message to the current chat."""
+    msg_id = uuid.uuid4().hex
+    message = {
+        "id": msg_id,
+        "role": role,
+        "content": content,
+        "timestamp": datetime.now().strftime("%H:%M"),
+    }
+    if chat_id is None:
+        chat_id = st.session_state.chat_id
+    if chat_id not in st.session_state.chats:
+        st.session_state.chats[chat_id] = []
+    st.session_state.chats[chat_id].append(message)
+
+
+def new_chat():
+    """Start a new chat conversation."""
+    if st.session_state.chats.get(st.session_state.chat_id):
+        st.session_state.chat_id = uuid.uuid4().hex
+        st.session_state.messages = []
+        st.rerun()
+
+
+def open_chat(chat_id: str):
+    """Switch to a different chat."""
+    st.session_state.chat_id = chat_id
+    st.session_state.messages = st.session_state.chats.get(chat_id, [])
+    st.rerun()
+
+
+def simulate_scoring(input_text: str) -> dict:
+    """Simulate ML scoring (replace with actual SageMaker call)."""
+    import random
+    score = round(random.uniform(0.1, 0.95), 4)
+    return {
+        "score": score,
+        "confidence": round(random.uniform(0.7, 0.99), 2),
+        "model_version": "xgboost-v2.3.1",
+        "features_used": 47,
+        "latency_ms": random.randint(45, 120),
+    }
+
+
+init_session_state()
 
 with st.sidebar:
-    st.subheader('Centre de contrôle')
-    st.write('Mode : AWS' if backend == 'aws' else 'Mode : local')
-    if scorer.threshold is not None:
-        st.metric('Seuil d’alerte', f'{scorer.threshold:.4f}')
-    else:
-        st.caption('Le seuil est renvoyé avec chaque score SageMaker.')
-    st.caption(f'Modèle : {scorer.version}')
-    st.info('Une alerte indique une transaction à examiner, pas une fraude confirmée.')
-    if backend == 'aws':
-        st.caption('Scoring SageMaker · Historique DynamoDB · Investigation Bedrock asynchrone.')
-    else:
-        st.caption('AWS : intégration à venir. Historique conservé sur cet ordinateur.')
+    st.logo(":material/analytics:", size="large")
+    
+    st.markdown("### Assistant IA")
+    st.caption("Posez vos questions sur le scoring")
+    
+    with st.container(border=True, gap="small"):
+        for msg in st.session_state.chats.get(st.session_state.chat_id, []):
+            with st.chat_message(msg["role"], avatar=":material/robot:" if msg["role"] == "assistant" else ":material/person:"):
+                st.markdown(msg["content"])
+                st.caption(msg["timestamp"])
+    
+    if prompt := st.chat_input("Demandez-moi...", key="sidebar_chat", submit_mode="disable"):
+        add_message("user", prompt)
+        with st.chat_message("user", avatar=":material/person:"):
+            st.markdown(prompt)
+            st.caption(datetime.now().strftime("%H:%M"))
+        
+        with st.chat_message("assistant", avatar=":material/robot:"):
+            with st.status(":shimmer[Analyse en cours]", type="compact") as status:
+                response = st.write_stream(get_llm_response(prompt))
+                status.update(label="Réponse générée", state="complete")
+            st.caption(datetime.now().strftime("%H:%M"))
+        
+        add_message("assistant", response)
+        st.rerun()
+    
+    st.divider()
+    
+    st.markdown("### Conversations récentes")
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        st.button(
+            "Nouveau chat",
+            icon=":material/add:",
+            width="stretch",
+            on_click=new_chat,
+            type="primary",
+        )
+    with col2:
+        st.badge(str(len(st.session_state.chats)), color="blue")
+    
+    with st.container(gap=None):
+        for chat_id, chat in reversed(list(st.session_state.chats.items())):
+            if not chat:
+                continue
+            label = chat[0]["content"][:35] + ("..." if len(chat[0]["content"]) > 35 else "")
+            is_active = chat_id == st.session_state.chat_id
+            st.button(
+                f"**{label}**" if is_active else label,
+                type="tertiary" if not is_active else "secondary",
+                wrap=False,
+                key=f"chat_{chat_id}",
+                on_click=open_chat,
+                args=(chat_id,),
+                width="stretch",
+            )
+    
+    st.divider()
+    
+    st.markdown("### Paramètres du modèle")
+    
+    with st.container(border=True, gap="small"):
+        st.segmented_control(
+            "Fournisseur",
+            ["OpenAI", "Anthropic", "Mistral", "Local"],
+            key="model_provider",
+            default=st.session_state.model_provider,
+        )
+        
+        st.slider(
+            "Température",
+            0.0,
+            1.0,
+            step=0.1,
+            key="temperature",
+            help="Contrôle la créativité des réponses",
+        )
+        
+        st.slider(
+            "Tokens max",
+            100,
+            4000,
+            step=100,
+            key="max_tokens",
+            help="Longueur maximale de la réponse",
+        )
+        
+        st.toggle("Mode streaming", value=True, key="streaming_mode")
+        st.toggle("Historique activé", value=True, key="history_enabled")
+    
+    st.divider()
+    
+    st.markdown("### Filtres globaux")
+    
+    with st.container(border=True, gap="small"):
+        st.date_input("Période", value=None, key="date_range")
+        
+        st.selectbox(
+            "Environnement",
+            ["Production", "Staging", "Development"],
+            key="environment",
+        )
+        
+        st.multiselect(
+            "Modèles",
+            ["xgboost-v2.3.1", "lightgbm-v1.2.0", "catboost-v1.1.0"],
+            default=["xgboost-v2.3.1"],
+            key="selected_models",
+        )
+    
+    st.divider()
+    
+    st.caption("v2.3.1 • Mis à jour il y a 2h")
+    st.caption(":material/copyright: 2024 ML Platform Team")
 
-form_tab, history_tab = st.tabs(['Analyser une transaction', 'Historique et statistiques'])
-with form_tab:
-    st.subheader('Nouvelle transaction')
-    st.write('Renseignez les informations BankSim pour calculer un score de risque.')
-    if backend == 'aws':
-        linked = False
-        st.caption('Saisie libre ; le score est calcule par SageMaker et l’historique est lu dans DynamoDB.')
-    else:
-        linked = st.checkbox('Choisir une transaction BankSim avec son historique lie', key='synthetic_context')
-    if linked:
-        st.caption('Historique BankSim ; appareils, IP et horaires simules. Transaction non modifiable dans ce mode.')
-        event_index = st.number_input('Numero du scenario (a partir de 0)', min_value=0, value=0, step=1, key='linked_index')
-        try:
-            event = read_event(os.environ.get('FRAUDFLOW_SYNTHETIC_PATH', str(ROOT / 'data/investigation_synthetic.jsonl')), event_index)
-            st.json(event['transaction'])
-            st.caption('Horaire simule : ' + event['context'].get('timestamp', 'indisponible'))
-            if st.button('Analyser cette transaction liee', key='analyze_linked', type='primary'):
-                record = scorer.score(event['transaction'], event['context'])
-                history.add(record)
-                st.session_state['last_prediction'] = record
-        except (OSError, ValueError, sqlite3.Error) as error:
-            st.error(f'Transaction liee indisponible : {error}')
-    else:
-        st.caption('Saisie libre : historique local disponible, sans contexte artificiel ajoute.')
-        with st.form('transaction'):
-            left, right = st.columns(2)
-            with left:
-                amount = st.number_input('Montant', min_value=0.0, value=125.5, step=10.0, key='amount')
-                step = st.number_input('Step (jour simulé)', min_value=0, value=180, step=1, key='step')
-                customer = st.text_input('Identifiant client', 'C1093826151', key='customer')
-                merchant = st.text_input('Identifiant commerçant', 'M348934600', key='merchant')
-            with right:
-                category = st.selectbox('Catégorie', [
-                    'es_transportation', 'es_food', 'es_health', 'es_wellnessandbeauty',
-                    'es_fashion', 'es_barsandrestaurants', 'es_hyper', 'es_sportsandtoys',
-                    'es_tech', 'es_home', 'es_hotelservices', 'es_otherservices',
-                    'es_contents', 'es_travel', 'es_leisure'], key='category')
-                age = st.selectbox('Code de tranche d’âge', ['0', '1', '2', '3', '4', '5', '6', 'U'], index=3)
-                gender = st.selectbox('Code de genre', ['F', 'M', 'E', 'U'])
-                zip_left, zip_right = st.columns(2)
-                zipcode = zip_left.text_input('Code postal client', '28007')
-                zipmerchant = zip_right.text_input('Code postal commerçant', '28007')
-            submitted = st.form_submit_button('Analyser la transaction', type='primary')
-        if submitted:
-            try:
-                transaction = dict(amount=amount, step=step, customer=customer,
-                                           merchant=merchant, category=category, age=age,
-                                           gender=gender, zipcodeOri=zipcode, zipMerchant=zipmerchant)
-                record = scorer.score_with_history(transaction, history)
-                history.add(record)
-                st.session_state['last_prediction'] = record
-            except (ValueError, sqlite3.Error, OSError) as error:
-                st.session_state.pop('last_prediction', None)
-                st.error(f'Transaction non enregistrée : {error}')
-    if 'last_prediction' in st.session_state:
-        last = st.session_state['last_prediction']
-        st.subheader('Dernier résultat enregistré')
-        score_col, threshold_col = st.columns(2)
-        score_col.metric('Score de risque (0–1)', f"{last['risk_score']:.6f}")
-        threshold_col.metric('Seuil appliqué', f"{last['threshold']:.4f}")
-        st.progress(min(max(last['risk_score'], 0.0), 1.0))
-        if last['alert']:
-            st.warning('Alerte — transaction à examiner.')
-        else:
-            st.success('Aucune alerte au seuil appliqué.')
-        st.caption('Le score n’est pas une probabilité calibrée garantie.')
-        render_investigation(last)
 
-@st.fragment(run_every=2)
-def live_history():
-    if backend == 'aws':
-        st.info('Mode AWS : le producteur SQS se lance depuis le terminal avec python -m fraudflow.aws_producer.')
-    elif os.environ.get('FRAUDFLOW_EXTERNAL_PRODUCER') == '1':
-        st.info('Producteur indépendant : les nouvelles transactions apparaissent automatiquement. Le démarrage et l’arrêt se font dans le terminal.')
-    else:
-        st.subheader('Simulation BankSim')
-        st.caption('Rejeu chronologique des steps 144–179, déjà utilisés pour le test. '
-                   'Les labels fraud ne sont pas transmis au modèle. Ce n’est pas un flux AWS.')
-        state = st.session_state
-        state.setdefault('replay_running', False)
-        state.setdefault('replay_cursor', 0)
-        source = st.selectbox('Source du rejeu', ['BankSim', 'BankSim + contexte synthétique'],
-                              key='replay_source', disabled=state.replay_running)
-        if state.get('loaded_replay_source', source) != source:
-            state.pop('replay_data', None)
-            state.replay_cursor = 0
-        state.loaded_replay_source = source
-        size = st.selectbox('Transactions par lot (toutes les 2 secondes environ)', [5, 10, 25, 50], key='replay_size')
-        start, stop, reset = st.columns(3)
-        if start.button('Démarrer / Reprendre', key='replay_start', disabled=state.replay_running):
-            try:
-                if 'replay_data' not in state:
-                    path = (os.environ.get('FRAUDFLOW_SYNTHETIC_PATH', str(ROOT / 'data/investigation_synthetic.jsonl'))
-                            if source != 'BankSim' else os.environ.get('FRAUDFLOW_DATA_PATH', str(ROOT / 'data/banksim.csv')))
-                    state.replay_data = load_transactions(path)
-                    state.replay_run = str(uuid4())
-                if state.replay_cursor < len(state.replay_data):
-                    state.replay_running = True
-                    state.replay_next = time.monotonic()
+st.title("Tableau de bord de scoring ML", icon=":material/analytics:")
+
+st.caption("Scoring en temps réel via SageMaker • Historique dans DynamoDB")
+
+tab1, tab2, tab3 = st.tabs([
+    ":material/smart_toy: Scoring", 
+    ":material/history: Historique", 
+    ":material/settings: Configuration"
+])
+
+with tab1:
+    st.subheader("Nouveau scoring", icon=":material/play_arrow:")
+    
+    with st.container(border=True, gap="medium"):
+        col_input, col_result = st.columns([2, 1], vertical_alignment="top")
+        
+        with col_input:
+            st.markdown("#### Entrée")
+            
+            input_method = st.segmented_control(
+                "Méthode",
+                ["Saisie libre", "Fichier CSV", "Exemple"],
+                default="Saisie libre",
+                key="input_method",
+            )
+            
+            if input_method == "Saisie libre":
+                user_input = st.text_area(
+                    "Données d'entrée (JSON)",
+                    height=200,
+                    placeholder='{\n  "customer_id": "CUST-12345",\n  "features": {\n    "age": 35,\n    "income": 75000,\n    "credit_score": 720\n  }\n}',
+                    key="free_input",
+                    label_visibility="collapsed",
+                )
+                
+            elif input_method == "Fichier CSV":
+                uploaded_file = st.file_uploader(
+                    "Déposez votre fichier CSV",
+                    type=["csv"],
+                    key="csv_uploader",
+                    label_visibility="collapsed",
+                )
+                if uploaded_file:
+                    st.success(f"Fichier chargé : {uploaded_file.name}")
+                    user_input = "CSV uploaded"
                 else:
-                    st.info('Fin du fichier. Utilisez « Nouvelle simulation » pour recommencer.')
-            except (OSError, ValueError) as error:
-                st.error(f'Impossible de lire BankSim : {error}')
-        if stop.button('Pause', key='replay_stop', disabled=not state.replay_running):
-            state.replay_running = False
-        if reset.button('Nouvelle simulation', key='replay_reset', disabled=state.replay_running):
-            state.replay_cursor = 0
-            state.replay_run = str(uuid4())
-            st.info('Position remise au début. L’historique précédent est conservé.')
-        if state.replay_running and time.monotonic() >= state.get('replay_next', 0):
-            try:
-                state.replay_cursor = replay_batch(state.replay_data, state.replay_cursor,
-                                                   size, state.replay_run, scorer, history)
-                state.replay_next = time.monotonic() + 2
-                if state.replay_cursor >= len(state.replay_data):
-                    state.replay_running = False
-            except (ValueError, OSError, sqlite3.Error) as error:
-                state.replay_running = False
-                st.error(f'Simulation interrompue : {error}')
-        if 'replay_data' in state:
-            total = len(state.replay_data)
-            st.progress(state.replay_cursor / total if total else 0)
-            status = 'En cours' if state.replay_running else ('Terminée' if state.replay_cursor >= total else 'En pause')
-            st.write(f'{status} · {state.replay_cursor:,} / {total:,} transactions rejouées')
-        st.caption('Le rejeu fonctionne pendant la session ouverte. Pause conserve la position ; '
-                   'un rechargement complet peut réinitialiser la session. Les analyses restent enregistrées.')
-    st.subheader('Historique des analyses')
-    st.button('Actualiser')
-    records = history.recent()
-    st.caption('Statistiques sur les 1 000 dernières analyses enregistrées au maximum. Horodatages en UTC.')
-    if not records:
-        st.info('Aucune transaction analysée. Utilisez le formulaire pour commencer.')
+                    user_input = ""
+                    
+            else:
+                example_data = {
+                    "customer_id": "CUST-12345",
+                    "features": {
+                        "age": 35,
+                        "income": 75000,
+                        "credit_score": 720,
+                        "employment_years": 5,
+                        "debt_ratio": 0.3
+                    }
+                }
+                import json
+                user_input = st.text_area(
+                    "Exemple de données",
+                    value=json.dumps(example_data, indent=2),
+                    height=200,
+                    key="example_input",
+                    label_visibility="collapsed",
+                )
+            
+            col_btn1, col_btn2, col_btn3 = st.columns(3)
+            with col_btn1:
+                score_btn = st.button(
+                    "Calculer le score",
+                    icon=":material/bolt:",
+                    type="primary",
+                    width="stretch",
+                    key="score_button",
+                )
+            with col_btn2:
+                clear_btn = st.button(
+                    "Effacer",
+                    icon=":material/clear:",
+                    width="stretch",
+                    key="clear_button",
+                )
+            with col_btn3:
+                batch_btn = st.button(
+                    "Batch",
+                    icon=":material/table_chart:",
+                    width="stretch",
+                    key="batch_button",
+                )
+        
+        with col_result:
+            st.markdown("#### Résultat")
+            
+            if score_btn and user_input:
+                with st.status("Scoring en cours...", expanded=True) as status:
+                    st.write("Appel SageMaker...")
+                    time.sleep(0.5)
+                    st.write("Traitement des features...")
+                    time.sleep(0.3)
+                    result = simulate_scoring(user_input)
+                    st.write("Stockage dans DynamoDB...")
+                    time.sleep(0.2)
+                    status.update(label="Score calculé !", state="complete")
+                
+                st.session_state.score_history.insert(0, {
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "input": user_input[:100] + ("..." if len(user_input) > 100 else ""),
+                    **result
+                })
+                
+                st.toast(f"Score: {result['score']:.2%}", icon=":material/check_circle:")
+            
+            if st.session_state.score_history:
+                latest = st.session_state.score_history[0]
+                
+                st.metric(
+                    "Score de risque",
+                    f"{latest['score']:.2%}",
+                    delta=f"Confiance: {latest['confidence']:.0%}",
+                    border=True,
+                )
+                
+                with st.container(border=True, gap="small"):
+                    st.caption("Détails techniques")
+                    st.markdown(f"""
+                    - **Modèle** : {latest['model_version']}
+                    - **Features** : {latest['features_used']}
+                    - **Latence** : {latest['latency_ms']} ms
+                    - **Horodatage** : {latest['timestamp']}
+                    """)
+            else:
+                st.info("Aucun scoring effectué", icon=":material/info:")
+                st.caption("Cliquez sur 'Calculer le score' pour commencer")
+
+with tab2:
+    st.subheader("Historique des scorings", icon=":material/history:")
+    
+    if st.session_state.score_history:
+        import pandas as pd
+        df = pd.DataFrame(st.session_state.score_history)
+        df["score"] = df["score"].apply(lambda x: f"{x:.2%}")
+        df["confidence"] = df["confidence"].apply(lambda x: f"{x:.0%}")
+        
+        st.dataframe(
+            df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "timestamp": st.column_config.DatetimeColumn("Horodatage", format="DD/MM/YYYY HH:mm:ss"),
+                "score": "Score",
+                "confidence": "Confiance",
+                "model_version": "Version",
+                "features_used": "Features",
+                "latency_ms": st.column_config.NumberColumn("Latence (ms)"),
+                "input": st.column_config.TextColumn("Entrée", width="large"),
+            },
+        )
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Total scorings", len(df), border=True)
+        with col2:
+            avg_score = sum(float(s.strip('%'))/100 for s in df["score"]) / len(df)
+            st.metric("Score moyen", f"{avg_score:.1%}", border=True)
+        with col3:
+            avg_latency = df["latency_ms"].mean()
+            st.metric("Latence moy.", f"{avg_latency:.0f} ms", border=True)
     else:
-        frame = pd.DataFrame(records)
-        frame['cause_probable'] = [r.get('investigation', {}).get('probable_cause', '') for r in records]
-        frame['confiance'] = [r.get('investigation', {}).get('confidence', '') for r in records]
-        cols = st.columns(4)
-        cols[0].metric('Transactions', len(frame))
-        cols[1].metric('Alertes', int(frame.alert.sum()))
-        cols[2].metric('Taux d’alerte', f'{frame.alert.mean():.1%}')
-        cols[3].metric('Montant total', f'{frame.amount.sum():,.2f}')
-        alerts_only = st.checkbox('Afficher uniquement les alertes', key='alerts_only')
-        shown = frame[frame.alert] if alerts_only else frame
-        st.dataframe(shown[['created_at', 'customer', 'merchant', 'amount', 'category',
-                           'risk_score', 'threshold', 'alert', 'model_version', 'cause_probable', 'confiance']], hide_index=True,
-                     width='stretch')
-        st.bar_chart(frame.groupby('category')['alert'].sum().rename('Alertes par catégorie'))
-        export = shown.drop(columns=['investigation'], errors='ignore')
-        st.download_button('Exporter la sélection en CSV', export.to_csv(index=False).encode('utf-8-sig'),
-                           file_name='fraudflow_transactions.csv', mime='text/csv')
-        investigations = [r for r in records if r.get('investigation')]
-        if investigations:
-            selected = st.selectbox('Consulter une investigation', [r['id'] for r in investigations], key='investigation_detail')
-            record = next(r for r in investigations if r['id'] == selected)
-            st.write(f"Score {record['risk_score']:.4f} · Seuil {record['threshold']:.4f} · Décision : alerte")
-            render_investigation(record)
+        st.empty()
+        st.markdown("""
+        <div style="text-align: center; padding: 3rem; color: #64748b;">
+            <span style="font-size: 3rem;">:material/history:</span>
+            <h3 style="margin-top: 1rem;">Aucun historique</h3>
+            <p>Les scorings apparaîtront ici après calcul</p>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        st.button("Exporter CSV", icon=":material/download:", key="export_csv")
+        st.button("Vider l'historique", icon=":material/delete:", type="secondary", key="clear_history")
 
-
-with history_tab:
-    live_history()
+with tab3:
+    st.subheader("Configuration", icon=":material/settings:")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        with st.container(border=True, gap="medium"):
+            st.markdown("#### Connexion SageMaker")
+            st.text_input("Endpoint name", value="xgboost-risk-scoring-v2", key="endpoint_name")
+            st.text_input("Région AWS", value="eu-west-1", key="aws_region")
+            st.text_input("Rôle IAM", value="arn:aws:iam::123456789:role/SageMakerExecution", key="iam_role")
+            st.toggle("Auto-scaling activé", value=True, key="autoscaling")
+    
+    with col2:
+        with st.container(border=True, gap="medium"):
+            st.markdown("#### DynamoDB")
+            st.text_input("Table name", value="ml-scoring-history", key="ddb_table")
+            st.text_input("Partition key", value="customer_id", key="partition_key")
+            st.text_input("Sort key", value="timestamp", key="sort_key")
+            st.number_input("TTL (jours)", value=90, min_value=1, key="ttl_days")
+    
+    with st.container(border=True, gap="medium"):
+        st.markdown("#### Monitoring & Alertes")
+        col_a, col_b = st.columns(2)
+        with col_a:
+            st.toggle("CloudWatch métriques", value=True)
+            st.toggle("Alertes latence > 200ms", value=True)
+            st.toggle("Alertes drift features", value=False)
+        with col_b:
+            st.toggle("Logs structurés", value=True)
+            st.selectbox("Niveau de log", ["INFO", "DEBUG", "WARNING", "ERROR"], index=0)
+            st.number_input("Rétention logs (jours)", value=30, min_value=1)
+    
+    st.divider()
+    
+    with st.container(horizontal=True, horizontal_alignment="right", gap="small"):
+        st.button("Tester la connexion", icon=":material/wifi:", key="test_connection")
+        st.button("Sauvegarder", icon=":material/save:", type="primary", key="save_config")

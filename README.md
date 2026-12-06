@@ -9,38 +9,48 @@ Première baseline exécutée localement le 5 novembre 2026 : analyse BankSim,
 entraînement XGBoost, évaluation chronologique et prédiction JSON fonctionnent.
 Le modèle local est dans `artifacts/model.joblib` (non versionné).
 Le pipeline AWS SQS est déployé : SQS → Lambda → SageMaker → DynamoDB. Le
-dashboard est également déployé sur ECS/Fargate ; son port HTTP 8501 est limité
-au CIDR `/32` autorisé, sans authentification ni TLS. L'endpoint
+dashboard est également déployé sur ECS/Fargate ; l'accès direct est limité
+au CIDR `/32` autorisé. L'authentification Cognito et HTTPS CloudFront sont
+implémentés mais nécessitent encore un déploiement AWS examiné. L'endpoint
 `fraudflow-xgb` et le service Fargate sont facturables tant qu'ils fonctionnent.
 Les investigations d'alertes passent par Groq ; l'invocation Bedrock a échoué
 avec `Operation not allowed`. Une ancienne tentative Kinesis a été refusée par
 AWS Organizations ; un stream non géré pourrait subsister, mais le pipeline
-actuel ne l'utilise plus. Le producteur BankSim EC2 a envoyé 100 transactions,
-puis l'instance a été arrêtée pour limiter les frais ; son checkpoint et son
-disque chiffré sont conservés.
+actuel ne l'utilise plus. Le producteur BankSim EC2 tourne maintenant en continu
+à une transaction par seconde ; son checkpoint est conservé sur le disque chiffré.
+Ce rejeu, l'endpoint SageMaker et le service Fargate entraînent des coûts AWS.
+CloudWatch surveille les deux DLQ et publie les alertes dans un topic SNS;
+l'abonnement email doit être confirmé par le destinataire.
 
 ## Architecture cible
 
 BankSim dans S3 → producteur Python sur EC2 → SQS → Lambda de détection → endpoint SageMaker
 (prétraitement + XGBoost) → DynamoDB → dashboard Streamlit sur ECS/Fargate.
 Les alertes passent par SQS FIFO vers une Lambda d'investigation Groq et une
-DLQ. Le déploiement du dashboard est manuel depuis GitHub Actions, authentifié
+DLQ. Les scénarios d'investigation synthétiques peuvent aussi être envoyés à
+SQS depuis un artefact S3 chiffré. L'artefact contient les indicateurs, mais
+exclut les causes attendues réservées à l'évaluation locale. Le déploiement du dashboard est manuel depuis GitHub Actions, authentifié
 par OIDC et limité à la branche `test-aws`. Les ressources et rôles sont décrits
 dans `infra/terraform`.
 
 Le guide [Terraform AWS](infra/terraform/README.md) décrit l'état courant et les
-opérations. L'instance EC2 rejoue 100 transactions, une par seconde, et conserve
-un checkpoint local pour reprendre après redémarrage. Le PC n'a pas besoin de
-rester allumé pendant la simulation. Le replay actuel est terminé et l'instance
-est arrêtée ; un replay continu ou planifié n'est pas activé. Le dashboard ECS
-utilise les adaptateurs SageMaker/DynamoDB, mais reste une démo HTTP sans TLS ni
-authentification ; son accès est restreint à une seule IPv4 `/32`.
+étapes Cognito/CloudFront. Le producteur tourne hors du PC via EC2/SSM, avec un checkpoint local
+et des identifiants distincts par cycle ; il peut être arrêté avec
+`sudo systemctl stop fraudflow-producer`. Le dashboard ECS utilise les adaptateurs
+SageMaker/DynamoDB ; le login et l'URL HTTPS restent à activer dans AWS, et
+l'accès direct doit rester restreint à une seule IPv4 `/32`.
+Après une investigation terminée, le dashboard propose un chat Groq limité à
+l'alerte sélectionnée. Il envoie un résumé réduit, sans identifiants client ou
+commerçant ; la conversation reste dans la session Streamlit et n'est pas écrite
+dans DynamoDB. Sur ECS, la clé est injectée depuis Secrets Manager et n'est pas
+stockée dans le code ou l'état Terraform. Pour l'activer localement, configurer
+`FRAUDFLOW_GROQ_CHAT_ENABLED=true`, `FRAUDFLOW_GROQ_MODEL` et `GROQ_API_KEY`.
 
 ## Dashboard local
 
 Une **investigation après alerte XGBoost (500 arbres)** est maintenant disponible :
 indicateurs historiques, causes probables, importances globales et explication
-mock locale, avec adaptateur Bedrock optionnel. Voir le
+mock locale, avec adaptateur Bedrock optionnel pour l'investigation. Voir le
 [guide d'investigation et migration AWS](docs/investigation.md) pour générer le
 dataset synthétique multilabel, lancer l'évaluation et utiliser le replay.
 L'investigation ne modifie jamais le score, le seuil ou la décision du détecteur.
@@ -225,9 +235,12 @@ Ne charger que des fichiers joblib de confiance.
    ni TLS ni authentification ; ne jamais ouvrir le port à `0.0.0.0/0`.
 4. Le stream Kinesis éventuel d'une tentative précédente n'a pas pu être inspecté.
    Il n'est plus dans le code ni nécessaire au pipeline SQS.
-5. L'EC2 a terminé son rejeu borné à 100 transactions et reste arrêtée. Choisir
-   une limite ou une cadence avant d'activer un replay automatique.
-6. Le workflow GitHub Actions de déploiement ECS est manuel et utilise OIDC, sans
+5. CloudWatch surveille chaque DLQ; confirme l'abonnement email SNS après son
+   ajout pour recevoir les alertes.
+6. Le producteur EC2 est actif en rejeu continu (1 transaction/s), avec reprise
+   sur checkpoint. Arrêter le service via SSM quand la simulation n'est plus
+   nécessaire ; l'instance EC2 reste facturable jusqu'à son arrêt.
+7. Le workflow GitHub Actions de déploiement ECS est manuel et utilise OIDC, sans
    clé AWS persistante ; pour le lancer manuellement, il doit d'abord être
    présent sur la branche par défaut, puis être exécuté avec `test-aws` comme
    référence. Restent à ajouter HTTPS/authentification, notifications d'alarmes

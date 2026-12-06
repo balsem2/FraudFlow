@@ -12,7 +12,45 @@ class ProviderFailure(Exception):
         self.code = code
         super().__init__(code)
 
+
+def groq_chat_completion(model, api_key, messages, timeout, tools=None, tool_choice=None):
+    payload = dict(model=model, messages=messages, temperature=0, max_completion_tokens=800)
+    if tools is not None:
+        payload["tools"] = tools
+    if tool_choice is not None:
+        payload["tool_choice"] = tool_choice
+    request = urllib.request.Request('https://api.groq.com/openai/v1/chat/completions',
+        data=json.dumps(payload, allow_nan=False).encode(), headers={
+            'Authorization': 'Bearer ' + api_key, 'Content-Type': 'application/json',
+            'User-Agent': 'FraudFlow/1.0', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(65537)
+    except urllib.error.HTTPError as error:
+        code = {400: 'request_rejected', 401: 'authentication_failed',
+                403: 'access_denied', 404: 'model_or_endpoint_unavailable',
+                429: 'rate_limit_or_quota'}.get(error.code, 'provider_http_error')
+        try:
+            body = json.loads(error.read(8192))
+            specific = body.get('error', {}).get('code')
+            if specific in ('model_not_found', 'model_decommissioned', 'tool_use_failed',
+                            'invalid_api_key', 'rate_limit_exceeded'):
+                code = specific
+        except Exception:
+            pass
+        finally:
+            error.close()
+        raise ProviderFailure(code) from None
+    if len(raw) > 65536:
+        raise ValueError('Provider response too large')
+    choice = json.loads(raw)['choices'][0]
+    if choice.get('finish_reason') == 'length':
+        raise ProviderFailure('response_token_limit')
+    return choice['message']
+
+
 from fraudflow.investigation import ACTIONS, CAUSES, DISCLAIMER, indicators, probable_causes
+from fraudflow.scenario_context import validate_investigation_indicators
 
 FIELDS = {
     'get_customer_history': ('history_count', 'mean_amount', 'amount_ratio', 'new_category'),
@@ -61,36 +99,14 @@ class GroqToolLLM:
             raise ValueError('Configurer GROQ_API_KEY et FRAUDFLOW_GROQ_MODEL localement.')
 
     def step(self, messages, tools, timeout):
-        payload = dict(model=self.model, messages=messages, tools=tools or TOOLS,
-                       tool_choice='auto' if tools else 'none', temperature=0, max_completion_tokens=800)
-        request = urllib.request.Request('https://api.groq.com/openai/v1/chat/completions',
-            data=json.dumps(payload, allow_nan=False).encode(), headers={
-                'Authorization': 'Bearer ' + self.api_key, 'Content-Type': 'application/json',
-                'User-Agent': 'FraudFlow/1.0', 'Accept': 'application/json'})
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read(65537)
-        except urllib.error.HTTPError as error:
-            code = {400: 'request_rejected', 401: 'authentication_failed',
-                    403: 'access_denied', 404: 'model_or_endpoint_unavailable',
-                    429: 'rate_limit_or_quota'}.get(error.code, 'provider_http_error')
-            try:
-                body = json.loads(error.read(8192))
-                specific = body.get('error', {}).get('code')
-                if specific in ('model_not_found', 'model_decommissioned', 'tool_use_failed',
-                                'invalid_api_key', 'rate_limit_exceeded'):
-                    code = specific
-            except Exception:
-                pass
-            finally:
-                error.close()
-            raise ProviderFailure(code) from None
-        if len(raw) > 65536:
-            raise ValueError('Provider response too large')
-        choice = json.loads(raw)['choices'][0]
-        if choice.get('finish_reason') == 'length':
-            raise ProviderFailure('response_token_limit')
-        return choice['message']
+        return groq_chat_completion(
+            self.model,
+            self.api_key,
+            messages,
+            timeout,
+            tools=tools or TOOLS,
+            tool_choice='auto' if tools else 'none',
+        )
 
 
 class BedrockToolLLM:
@@ -142,9 +158,12 @@ class BedrockToolLLM:
 
 
 def run_investigation(llm, decision, transaction, context=None, model_factors=None,
-                      max_turns=6, max_tools=5, budget_seconds=45):
+                      max_turns=6, max_tools=5, budget_seconds=45,
+                      precomputed_indicators=None):
     if not decision.get('alert'):
         raise ValueError('Investigation reservee aux alertes.')
+    if precomputed_indicators is not None:
+        precomputed_indicators = validate_investigation_indicators(precomputed_indicators)
     context = dict(context or {})
     deadline = time.monotonic() + budget_seconds
     trace, observed, used, call_ids = [], {}, set(), set()
@@ -197,10 +216,13 @@ def run_investigation(llm, decision, transaction, context=None, model_factors=No
                         result = {'global_importances': factors, 'causal_evidence': False}
                     else:
                         if values is None:
-                            loader = context.pop('_history_loader', None)
-                            if loader is not None:
-                                context.update(loader())
-                            values = indicators(transaction, context)
+                            if precomputed_indicators is not None:
+                                values = precomputed_indicators
+                            else:
+                                loader = context.pop('_history_loader', None)
+                                if loader is not None:
+                                    context.update(loader())
+                                values = indicators(transaction, context)
                         result = {key: values[key] for key in FIELDS[name]}
                         observed.update(result)
                     result = dict(result, synthetic=context.get('synthetic', False),

@@ -5,13 +5,19 @@ variable "enable_ec2_producer" {
 }
 
 variable "producer_limit" {
-  description = "Maximum BankSim transactions for the EC2 replay, including transactions sent before a restart."
+  description = "Maximum total EC2 messages across restarts; set to 0 for no cap."
   type        = number
   default     = 100
   validation {
-    condition     = var.producer_limit >= 1 && floor(var.producer_limit) == var.producer_limit
-    error_message = "producer_limit must be a positive integer."
+    condition     = var.producer_limit >= 0 && floor(var.producer_limit) == var.producer_limit
+    error_message = "producer_limit must be a nonnegative integer."
   }
+}
+
+variable "producer_repeat" {
+  description = "Replay the eligible BankSim rows continuously after each complete pass."
+  type        = bool
+  default     = false
 }
 
 data "aws_ssm_parameter" "producer_ami" {
@@ -34,6 +40,14 @@ data "archive_file" "producer" {
   source {
     content  = file("${path.module}/../../fraudflow/ec2_producer.py")
     filename = "fraudflow/ec2_producer.py"
+  }
+  source {
+    content  = file("${path.module}/../../fraudflow/scenario_context.py")
+    filename = "fraudflow/scenario_context.py"
+  }
+  source {
+    content  = file("${path.module}/../../fraudflow/aws_scenario_producer.py")
+    filename = "fraudflow/aws_scenario_producer.py"
   }
 }
 
@@ -72,7 +86,16 @@ resource "aws_iam_role_policy" "producer" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = [aws_sqs_queue.transactions.arn] },
-      { Effect = "Allow", Action = ["s3:GetObject"], Resource = [aws_s3_object.producer_code[0].arn, aws_s3_object.producer_data[0].arn] },
+      {
+        Effect = "Allow"
+        Action = ["s3:GetObject"]
+        Resource = concat(
+          [aws_s3_object.producer_code[0].arn, aws_s3_object.producer_data[0].arn],
+          var.enable_synthetic_investigation_scenarios ? [
+            aws_s3_object.investigation_scenarios[0].arn
+          ] : []
+        )
+      },
     ]
   })
 }
@@ -111,7 +134,7 @@ resource "aws_instance" "producer" {
   associate_public_ip_address = true
   vpc_security_group_ids      = [aws_security_group.producer[0].id]
   iam_instance_profile        = aws_iam_instance_profile.producer[0].name
-  user_data_replace_on_change = true
+  user_data_replace_on_change = false
   metadata_options {
     http_tokens = "required"
   }
@@ -130,6 +153,7 @@ resource "aws_instance" "producer" {
     queue_url = aws_sqs_queue.transactions.url
     region    = var.aws_region
     limit     = var.producer_limit
+    repeat    = var.producer_repeat
     code_hash = data.archive_file.producer[0].output_base64sha256
     data_hash = aws_s3_object.producer_data[0].source_hash
   })
