@@ -2,6 +2,7 @@
 !Dockerfile
 !Dockerfile.aws
 !Dockerfile.inference
+!requirements.txt
 !requirements-lock.txt
 !requirements-aws.txt
 !requirements-inference.txt
