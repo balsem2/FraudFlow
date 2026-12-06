@@ -1,26 +1,50 @@
 [theme]
 base = "light"
-primaryColor = "#0f766e"
-backgroundColor = "#f7f9fc"
-secondaryBackgroundColor = "#e9eff5"
-textColor = "#14263d"
-linkColor = "#0f766e"
-borderColor = "#d2dde8"
-font = "sans serif"
-baseRadius = "0.75rem"
+primaryColor = "#5B5BD6"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f8fafc"
+textColor = "#1e293b"
+borderColor = "#e2e8f0"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Geist:https://fonts.googleapis.com/css2?family=Geist:wght@500;600;700&display=swap"
+codeFont = "'Geist Mono':https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap"
+baseRadius = "8px"
+buttonRadius = "8px"
 showWidgetBorder = true
 showSidebarBorder = true
-chartCategoricalColors = ["#0f766e", "#2563eb", "#d97706", "#7c3aed", "#dc2626", "#0891b2", "#475569"]
-dataframeHeaderBackgroundColor = "#18324f"
-dataframeHeaderTextColor = "#ffffff"
+paddingTop = "1rem"
+paddingBottom = "2rem"
+chartCategoricalColors = ["#5B5BD6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#06B6D4", "#84CC16"]
+
+[theme.dark]
+primaryColor = "#5E5CE6"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#111827"
+textColor = "#e5e7eb"
+borderColor = "#334155"
+chartCategoricalColors = ["#5E5CE6", "#34D399", "#FBBF24", "#F87171", "#A78BFA", "#22D3EE", "#A3E635"]
 
 [theme.sidebar]
-backgroundColor = "#12253b"
-secondaryBackgroundColor = "#1b3552"
+backgroundColor = "#0f172a"
+secondaryBackgroundColor = "#1e293b"
 textColor = "#f8fafc"
-primaryColor = "#0f766e"
-linkColor = "#5eead4"
-borderColor = "#2b4562"
+codeBackgroundColor = "#1e293b"
+codeTextColor = "#f8fafc"
+borderColor = "#334155"
+primaryColor = "#5B5BD6"
+linkColor = "#a5b4fc"
+paddingTop = "0.5rem"
+paddingBottom = "1rem"
 
-[browser]
-gatherUsageStats = false
+[theme.dark.sidebar]
+backgroundColor = "#081426"
+secondaryBackgroundColor = "#0f172a"
+textColor = "#f8fafc"
+codeBackgroundColor = "#0f172a"
+codeTextColor = "#f8fafc"
+borderColor = "#1e293b"
+primaryColor = "#5E5CE6"
+linkColor = "#a5b4fc"
+
+[server]
+enableStaticServing = true
