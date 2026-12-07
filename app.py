@@ -3,6 +3,7 @@ import uuid
 import time
 from datetime import datetime
 from typing import Generator
+from fraudflow.investigation_ui import render_investigation_center
 
 
 st.set_page_config(
@@ -218,11 +219,16 @@ st.title("Tableau de bord de scoring ML", icon=":material/analytics:")
 
 st.caption("Scoring en temps réel via SageMaker • Historique dans DynamoDB")
 
-tab1, tab2, tab3 = st.tabs([
+tab1, investigation_tab, tab2, tab3 = st.tabs([
     ":material/smart_toy: Scoring", 
+    ":material/troubleshoot: Investigation",
     ":material/history: Historique", 
     ":material/settings: Configuration"
-])
+], on_change="rerun")
+
+with investigation_tab:
+    if investigation_tab.open:
+        render_investigation_center()
 
 with tab1:
     st.subheader("Nouveau scoring", icon=":material/play_arrow:")

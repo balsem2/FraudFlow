@@ -9,8 +9,6 @@ from uuid import uuid4
 
 import pandas as pd
 
-from fraudflow.model import features
-
 
 def _decimalize(value):
     if isinstance(value, float):
@@ -52,6 +50,8 @@ class SageMakerScorer:
         return self.client
 
     def score(self, transaction, context=None):
+        from fraudflow.model import features
+
         clean = features(pd.DataFrame([transaction]))
         transaction_id = transaction.get("transaction_id") or str(uuid4())
         payload = clean.iloc[0].to_dict()

@@ -1,5 +1,42 @@
 """Presentation only. No scoring, history access or LLM calls here."""
 import streamlit as st
+import os
+
+
+@st.cache_resource
+def investigation_history():
+    from fraudflow.aws_adapters import DynamoHistory
+
+    return DynamoHistory()
+
+
+def render_investigation_center():
+    st.subheader('Centre d’investigation', icon=':material/troubleshoot:')
+    st.caption('Alertes et investigations enregistrées dans AWS. Les scores simulés de l’onglet Scoring ne déclenchent pas d’investigation.')
+    if os.getenv('FRAUDFLOW_BACKEND') != 'aws':
+        st.info('Connectez le dashboard au backend AWS pour consulter les investigations.')
+        return
+    st.button('Actualiser les investigations', key='refresh_investigations')
+    try:
+        records = investigation_history().recent(limit=1000)
+    except Exception:
+        st.error('Impossible de charger les investigations depuis AWS. Vérifiez la connexion et les droits DynamoDB, puis actualisez.')
+        return
+    alerts = {str(row.get('transaction_id') or row.get('id')): row
+              for row in records if row.get('alert') is True}
+    if not alerts:
+        st.info('Aucune alerte parmi les 1 000 dernières transactions. Les investigations apparaîtront après le traitement des alertes par le pipeline AWS.')
+        return
+    selected = st.selectbox(
+        'Alerte à examiner', list(alerts), key='investigation_alert',
+        format_func=lambda key: f"{key} · {alerts[key].get('category', '—')} · {alerts[key].get('investigation_status', 'disponible' if alerts[key].get('investigation') else 'indisponible')}",
+    )
+    record = alerts[selected]
+    with st.container(horizontal=True):
+        st.metric('Score de risque', f"{float(record.get('risk_score', 0)):.4f}")
+        st.metric('Seuil appliqué', f"{float(record.get('threshold', 0)):.4f}")
+        st.metric('Montant', f"{float(record.get('amount', 0)):,.2f}")
+    render_investigation(record)
 
 
 def render_investigation(record):
