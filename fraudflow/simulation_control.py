@@ -53,7 +53,18 @@ def _run(commands: list[str]) -> str:
 def control_simulation(action: str) -> str:
     """Start one bounded pass, stop the producer, or return its systemd status."""
     if action == "status":
-        return _run(["sudo systemctl is-active fraudflow-producer || true"]).splitlines()[-1]
+        script = "\n".join(
+            [
+                "if sudo systemctl is-active --quiet fraudflow-producer; then",
+                '  echo "active"',
+                "  sudo sed -n 's/^FRAUDFLOW_RUN_ID=//p' /etc/fraudflow-producer.env",
+                "else",
+                '  echo "inactive"',
+                "  sudo sed -n 's/^FRAUDFLOW_RUN_ID=//p' /etc/fraudflow-producer.env",
+                "fi",
+            ]
+        )
+        return _run([script])
 
     if action == "stop":
         return _run(["sudo systemctl stop fraudflow-producer", "echo stopped"])
@@ -66,7 +77,7 @@ def control_simulation(action: str) -> str:
         [
             "set -eu",
             "if sudo systemctl is-active --quiet fraudflow-producer; then",
-            '  echo "La simulation est déjà en cours."',
+            "  sudo sed -n 's/^FRAUDFLOW_RUN_ID=//p' /etc/fraudflow-producer.env",
             "  exit 0",
             "fi",
             f"if sudo test -f /var/lib/fraudflow/checkpoint.json; then sudo mv /var/lib/fraudflow/checkpoint.json /var/lib/fraudflow/checkpoint.json.{run_id}.previous; fi",

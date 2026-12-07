@@ -26,7 +26,9 @@ with st.sidebar:
         st.markdown("**Simulation en direct**")
         if st.button("Démarrer la simulation", icon=":material/play_arrow:", type="primary", width="stretch"):
             try:
-                control_simulation("start")
+                run_id = control_simulation("start").splitlines()[-1]
+                st.session_state["simulation_run_id"] = run_id
+                st.session_state["latest_predictions_snapshot"] = []
                 st.session_state["simulation_status"] = "En cours"
             except Exception as error:
                 st.error("Impossible de démarrer la simulation AWS.")
@@ -41,8 +43,14 @@ with st.sidebar:
                 st.caption(f"Détail technique : {type(error).__name__}")
         if st.button("Vérifier le statut", icon=":material/refresh:", width="stretch"):
             try:
-                active = control_simulation("status")
-                st.session_state["simulation_status"] = "En cours" if active == "active" else "Arrêtée"
+                status = control_simulation("status").splitlines()
+                active = status[0] == "active"
+                st.session_state["simulation_status"] = "En cours" if active else "Arrêtée"
+                if len(status) > 1:
+                    run_id = status[1]
+                    if st.session_state.get("simulation_run_id") != run_id:
+                        st.session_state["latest_predictions_snapshot"] = None
+                    st.session_state["simulation_run_id"] = run_id
             except Exception as error:
                 st.error("Impossible de vérifier le statut AWS.")
                 st.caption(f"Détail technique : {type(error).__name__}")
@@ -71,10 +79,19 @@ overview_tab, analytics_tab, alerts_tab, customer_tab = st.tabs(
 def render_latest_predictions():
     st.subheader("Dernières prédictions")
     simulation_running = st.session_state.get("simulation_status") == "En cours"
-    should_load = simulation_running or "latest_predictions_snapshot" not in st.session_state
+    run_id = st.session_state.get("simulation_run_id")
+    should_load = (
+        simulation_running
+        or "latest_predictions_snapshot" not in st.session_state
+        or st.session_state["latest_predictions_snapshot"] is None
+    )
     if should_load:
         try:
-            current_records = latest_transactions()
+            loaded = latest_transactions() if run_id else []
+            current_records = [
+                record for record in loaded
+                if str(record.get("transaction_id", "")).startswith(f"{run_id}:")
+            ] if run_id else []
             st.session_state["latest_predictions_snapshot"] = current_records
         except Exception as error:
             st.error("Impossible d’actualiser les dernières prédictions AWS.")
@@ -83,14 +100,28 @@ def render_latest_predictions():
     else:
         current_records = st.session_state["latest_predictions_snapshot"]
 
+    if not run_id:
+        with st.container(horizontal=True):
+            st.metric("Prédictions de la simulation", "0 / 1 000", border=True)
+            st.metric("Alertes de la simulation", 0, border=True)
+            st.metric("Clients concernés", 0, border=True)
+            st.metric("Score de fraude moyen", "—", border=True)
+        st.info("Aucune simulation lancée. Démarre la simulation pour suivre les prédictions de 0 à 1 000.")
+        return
+
+    prediction_count = min(len(current_records), 1000)
+    if simulation_running and prediction_count >= 1000:
+        st.session_state["simulation_status"] = "Terminée"
+        st.rerun()
+
     if current_records:
         frame = pd.DataFrame(current_records)
         scores = pd.to_numeric(frame.get("risk_score", pd.Series(dtype=float)), errors="coerce").dropna()
         alerts = sum(record.get("alert") is True for record in current_records)
         customers = {record.get("customer") for record in current_records if record.get("customer")}
         with st.container(horizontal=True):
-            st.metric("Prédictions chargées", len(current_records), border=True)
-            st.metric("Alertes", alerts, border=True)
+            st.metric("Prédictions de la simulation", f"{prediction_count} / 1 000", border=True)
+            st.metric("Alertes de la simulation", alerts, border=True)
             st.metric("Clients concernés", len(customers), border=True)
             st.metric("Score de fraude moyen", f"{scores.mean():.1%}" if not scores.empty else "—", border=True)
         st.caption(f"Dernière transaction : {current_records[0].get('created_at', 'horodatage indisponible')}")
@@ -118,7 +149,12 @@ def render_latest_predictions():
             icon=":material/download:",
         )
     else:
-        st.info("Aucune prédiction récente. Le tableau se remplira dès que le producteur enverra des transactions.")
+        with st.container(horizontal=True):
+            st.metric("Prédictions de la simulation", "0 / 1 000", border=True)
+            st.metric("Alertes de la simulation", 0, border=True)
+            st.metric("Clients concernés", 0, border=True)
+            st.metric("Score de fraude moyen", "—", border=True)
+        st.info("En attente des premières prédictions AWS pour cette simulation.")
 
 
 with overview_tab:
