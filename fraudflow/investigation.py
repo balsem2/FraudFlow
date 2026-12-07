@@ -163,6 +163,49 @@ class FraudInvestigationAgent:
     def __init__(self, llm=None):
         self.llm = llm or MockLLM()
 
+    def _rule_based_fallback(self, decision, transaction, context, model_factors, reason,
+                             precomputed_indicators=None):
+        values = (precomputed_indicators if precomputed_indicators is not None
+                  else indicators(transaction, context))
+        codes = probable_causes(values)
+        findings = []
+        ratio = number(values.get('amount_ratio'))
+        if ratio is not None and ratio >= 3:
+            findings.append(f"montant {ratio:.1f} fois supérieur à la moyenne antérieure du client")
+        if values.get('new_merchant') is True:
+            findings.append("commerçant absent de l'historique antérieur disponible")
+        if values.get('new_category') is True:
+            findings.append("catégorie absente de l'historique antérieur disponible")
+        if values.get('unknown_device') is True:
+            findings.append("appareil non observé auparavant")
+        if values.get('unknown_ip') is True:
+            findings.append("adresse IP non observée auparavant")
+        if values.get('geographic_anomaly') is True:
+            findings.append("localisation inhabituelle dans l'historique disponible")
+        velocity = number(values.get('transactions_last_hour'))
+        if velocity is not None and velocity >= 5:
+            findings.append(f"{int(velocity)} transactions observées dans la dernière heure")
+        details = '; '.join(findings) if findings else (
+            "l'historique disponible ne fournit pas d'indicateur supplémentaire pour expliquer le score"
+        )
+        cause = ', '.join(CAUSES[code] for code in codes) or 'cause indéterminée'
+        explanation = (
+            f"Le score de risque ({float(decision['risk_score']):.4f}) dépasse le seuil "
+            f"({float(decision['threshold']):.4f}). Indices observés : {details}. "
+            "L'analyse LLM n'a pas abouti; cette explication de secours repose sur les règles "
+            "et l'historique disponible. Une vérification humaine reste nécessaire."
+        )
+        return dict(
+            status='degraded', agent_version=self.version, backend='mock_fallback',
+            orchestration='rule_based_fallback', stop_reason=reason,
+            context_source='synthetic' if (context or {}).get('synthetic') is True else 'observed_or_missing',
+            timestamp_source=(context or {}).get('timestamp_source', 'unavailable'),
+            indicators=values, causes=codes, probable_cause=cause, confidence='faible',
+            confidence_note='Appréciation heuristique non calibrée.', explanation=DISCLAIMER + ' ' + explanation,
+            recommendation=ACTIONS['manual_review'], tool_trace=[], model_factors=model_factors or [],
+            factor_method='global_feature_importances_not_local_causality',
+        )
+
     def investigate(
         self,
         decision,
@@ -175,13 +218,19 @@ class FraudInvestigationAgent:
             raise ValueError('Investigation réservée aux transactions signalées.')
         if hasattr(self.llm, 'step'):
             from fraudflow.agentic_investigation import run_investigation
-            return run_investigation(
+            result = run_investigation(
                 self.llm,
                 decision,
                 transaction,
                 context,
                 model_factors,
                 precomputed_indicators=precomputed_indicators,
+            )
+            if result.get('status') == 'completed':
+                return result
+            return self._rule_based_fallback(
+                decision, transaction, context, model_factors,
+                result.get('stop_reason', 'provider_or_validation_error'), precomputed_indicators,
             )
         values = (
             validate_investigation_indicators(precomputed_indicators)
@@ -211,6 +260,11 @@ class FraudInvestigationAgent:
             # Do not persist provider exceptions: they may contain payloads/identifiers.
             answer = MockLLM().generate(evidence)
             backend, status = 'mock_fallback', 'degraded'
+        if status != 'completed':
+            return self._rule_based_fallback(
+                decision, transaction, context, model_factors,
+                'provider_or_validation_error', values,
+            )
         return dict(status=status, agent_version=self.version, backend=backend,
                     context_source='synthetic' if (context or {}).get('synthetic') is True else 'observed_or_missing',
                     timestamp_source=(context or {}).get('timestamp_source', 'unavailable'),

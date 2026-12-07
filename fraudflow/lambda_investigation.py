@@ -61,7 +61,7 @@ def _investigate(table, transaction_id):
     item = response.get("Item")
     if not item or not item.get("alert"):
         raise ValueError("Investigation event has no matching alert")
-    if item.get("investigation_status") == "completed":
+    if item.get("investigation_status") in {"completed", "degraded"} and item.get("investigation"):
         return
 
     table.update_item(
@@ -142,7 +142,7 @@ def _investigate(table, transaction_id):
                 ":investigated_at": datetime.now(timezone.utc).isoformat(),
             },
         )
-        if investigation["status"] != "completed" or investigation["backend"] != llm.name:
+        if investigation["status"] not in {"completed", "degraded"}:
             raise RuntimeError("Investigation did not complete successfully")
     except Exception:
         table.update_item(
@@ -165,8 +165,8 @@ def _email_investigation_result(table, transaction_id):
     if not item or item.get("email_notification_status") != "requested":
         return
     investigation = item.get("investigation") or {}
-    if investigation.get("status") != "completed":
-        raise RuntimeError("Investigation is not complete; email was not sent")
+    if investigation.get("status") not in {"completed", "degraded"}:
+        raise RuntimeError("Investigation has no usable explanation; email was not sent")
 
     table.update_item(
         Key={"transaction_id": transaction_id},
@@ -177,9 +177,12 @@ def _email_investigation_result(table, transaction_id):
     import boto3
 
     score = float(item["risk_score"])
-    subject = f"FraudFlow: investigation result (score {score:.3f})"
+    fallback = investigation.get("status") == "degraded"
+    prefix = "[explication de secours] " if fallback else ""
+    subject = f"{prefix}FraudFlow: investigation result (score {score:.3f})"
     message = (
-        "FraudFlow completed the investigation you requested.\n\n"
+        "FraudFlow generated an investigation result for this new alert.\n"
+        f"Analysis mode: {'rule-based fallback (LLM unavailable)' if fallback else 'LLM'}\n\n"
         f"Transaction: {transaction_id}\n"
         f"Risk score: {score:.4f} (alert threshold: {float(item['threshold']):.4f})\n"
         f"Category: {item.get('category', 'unknown')}\n"

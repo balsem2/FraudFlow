@@ -85,7 +85,7 @@ def render_alert_center(records):
         if name in frame
     ]
     st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions signalées par le modèle pour examen")
-    st.caption("Chaque nouvelle alerte reçoit automatiquement une investigation. Un email unique est envoyé quand l’explication LLM est prête.")
+    st.caption("Chaque nouvelle alerte reçoit une investigation et un email. Si le LLM est indisponible, une explication de secours est envoyée.")
     options = {
         f"{row.get('transaction_id', 'ID inconnu')} · score {float(row.get('risk_score', 0)):.3f}": row
         for row in alerts
@@ -199,7 +199,7 @@ def render_investigation(record):
     if investigation.get("orchestration") == "llm_tool_loop":
         st.caption(f"Agent avec outils · {investigation.get('turns', 0)} tours · {investigation.get('stop_reason', '')}")
         if investigation.get("status") != "completed":
-            st.warning("Investigation incomplète : la décision XGBoost est conservée. Examen humain requis.")
+            st.warning("Le LLM n’a pas terminé l’analyse. Une explication de secours peut être affichée; vérification humaine requise.")
         with st.expander("Outils consultés et constats"):
             st.json(investigation.get("tool_trace", []))
 
