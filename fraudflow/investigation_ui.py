@@ -53,7 +53,15 @@ def render_analytics(records):
         st.bar_chart(distribution, alt="Nombre de transactions par tranche de score de risque")
     with right:
         by_status = frame.assign(status=frame["alert"].map({True: "Alerte", False: "Normal"}))
-        st.box_chart(by_status, x="status", y="risk_score", color="status", alt="Distribution des scores pour les alertes et les transactions normales")
+        # Streamlit 1.68 has no st.box_chart. Use its native bar chart to show
+        # score-band counts split by the model's alert decision.
+        status_distribution = pd.crosstab(
+            score_ranges.astype("string"), by_status["status"]
+        ).reindex(labels, fill_value=0)
+        st.bar_chart(
+            status_distribution,
+            alt="Nombre de scores par tranche, séparés entre alertes et transactions normales",
+        )
 
     if "created_at" in frame:
         timestamps = pd.to_datetime(frame["created_at"], utc=True, errors="coerce")
