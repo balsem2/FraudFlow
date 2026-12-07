@@ -26,9 +26,8 @@ with st.sidebar:
         st.markdown("**Simulation en direct**")
         if st.button("Démarrer la simulation", icon=":material/play_arrow:", type="primary", width="stretch"):
             try:
-                message = control_simulation("start")
+                control_simulation("start")
                 st.session_state["simulation_status"] = "En cours"
-                st.success(message)
             except Exception as error:
                 st.error("Impossible de démarrer la simulation AWS.")
                 st.caption(f"Détail technique : {type(error).__name__}")
@@ -83,6 +82,7 @@ with overview_tab:
         st.caption(f"Dernière transaction : {records[0].get('created_at', 'horodatage indisponible')}")
         export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
         compact = pd.DataFrame({
+            "ID client": [record.get("customer", "—") for record in records],
             "Statut": ["Alerte" if record.get("alert") is True else "Normal" for record in records],
             "Score de fraude": pd.to_numeric(frame.get("risk_score"), errors="coerce"),
             "Heure": [record.get("created_at", "—") for record in records],
