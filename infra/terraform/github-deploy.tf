@@ -64,8 +64,8 @@ resource "aws_iam_role_policy" "github_dashboard_deploy" {
         Resource = ["arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:service/${aws_ecs_cluster.dashboard.name}/${var.project_name}-dashboard"]
       },
       {
-        Effect   = "Allow"
-        Action   = ["ecs:DescribeTaskDefinition"]
+        Effect = "Allow"
+        Action = ["ecs:DescribeTaskDefinition"]
         # DescribeTaskDefinition does not support resource-level permissions.
         Resource = "*"
       },
