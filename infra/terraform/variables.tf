@@ -147,6 +147,12 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject_prefix" {
+  description = "Exact sub_claim_prefix returned by the GitHub repository OIDC customization API, including immutable owner and repository IDs."
+  type        = string
+  default     = "repo:balsem2@225248755/FraudFlow@1448107261"
+}
+
 variable "github_actions_branch" {
   description = "Only this branch can assume the GitHub Actions dashboard deployment role."
   type        = string

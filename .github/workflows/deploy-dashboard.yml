@@ -8,6 +8,9 @@ on:
       - '.streamlit/**'
       - 'Dockerfile'
       - 'requirements.txt'
+      - '.dockerignore'
+      - 'fraudflow/**'
+      - '.github/workflows/deploy-dashboard.yml'
   workflow_dispatch:
 
 permissions:
@@ -51,7 +54,7 @@ jobs:
       - name: Build and push dashboard image
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: ${{ github.sha }}
+          IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build \
             --platform linux/amd64 \
@@ -64,7 +67,7 @@ jobs:
       - name: Create task definition revision
         id: task-definition
         env:
-          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/fraudflow-dashboard:${{ github.sha }}
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/fraudflow-dashboard:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           aws ecs describe-task-definition \
             --task-definition "$TASK_DEFINITION_FAMILY" \

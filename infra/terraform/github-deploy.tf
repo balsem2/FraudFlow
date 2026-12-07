@@ -20,7 +20,7 @@ resource "aws_iam_role" "github_dashboard_deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:ref:refs/heads/${var.github_actions_branch}"
+          "token.actions.githubusercontent.com:sub" = "${var.github_oidc_subject_prefix}:ref:refs/heads/${var.github_actions_branch}"
         }
       }
     }]
@@ -45,6 +45,7 @@ resource "aws_iam_role_policy" "github_dashboard_deploy" {
         Effect = "Allow"
         Action = [
           "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
           "ecr:CompleteLayerUpload",
           "ecr:InitiateLayerUpload",
           "ecr:PutImage",
@@ -65,7 +66,8 @@ resource "aws_iam_role_policy" "github_dashboard_deploy" {
       {
         Effect   = "Allow"
         Action   = ["ecs:DescribeTaskDefinition"]
-        Resource = ["arn:aws:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${var.project_name}-dashboard:*"]
+        # DescribeTaskDefinition does not support resource-level permissions.
+        Resource = "*"
       },
       {
         Effect   = "Allow"
