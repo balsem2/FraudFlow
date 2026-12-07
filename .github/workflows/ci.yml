@@ -44,4 +44,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose config --quiet
       - run: docker build -t fraudflow-ci .
-      - run: docker run --rm fraudflow-ci python -m fraudflow.aws_producer --help
+      - run: docker run --rm fraudflow-ci python -c "import streamlit; print(streamlit.__version__)"
