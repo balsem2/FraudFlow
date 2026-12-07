@@ -13,9 +13,9 @@ def dashboard_history():
     return DynamoHistory()
 
 
-@st.cache_data(ttl=10)
+@st.cache_data(ttl=5)
 def latest_transactions():
-    """Fetch the latest persisted transactions; Streamlit refreshes this cache every 10s."""
+    """Fetch the latest persisted transactions; refresh the cache every 5 seconds."""
     return dashboard_history().recent(limit=1000)
 
 

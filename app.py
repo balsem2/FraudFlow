@@ -49,7 +49,7 @@ with st.sidebar:
         st.caption(f"Statut : {st.session_state.get('simulation_status', 'À vérifier')}")
     if st.button("Actualiser les données", icon=":material/refresh:", width="stretch"):
         latest_transactions.clear()
-    st.caption("Les données sont actualisées manuellement ; le cache expire après 10 secondes.")
+    st.caption("Les dernières prédictions s’actualisent automatiquement toutes les 5 secondes.")
 
 try:
     records = latest_transactions()
@@ -67,25 +67,33 @@ overview_tab, analytics_tab, alerts_tab, customer_tab = st.tabs(
     on_change="rerun",
 )
 
-with overview_tab:
+@st.fragment(run_every="5s")
+def render_latest_predictions():
     st.subheader("Dernières prédictions")
-    if records:
-        frame = pd.DataFrame(records)
+    try:
+        current_records = latest_transactions()
+    except Exception as error:
+        st.error("Impossible d’actualiser les dernières prédictions AWS.")
+        st.caption(f"Détail technique : {type(error).__name__}")
+        return
+
+    if current_records:
+        frame = pd.DataFrame(current_records)
         scores = pd.to_numeric(frame.get("risk_score", pd.Series(dtype=float)), errors="coerce").dropna()
-        alerts = sum(record.get("alert") is True for record in records)
-        customers = {record.get("customer") for record in records if record.get("customer")}
+        alerts = sum(record.get("alert") is True for record in current_records)
+        customers = {record.get("customer") for record in current_records if record.get("customer")}
         with st.container(horizontal=True):
-            st.metric("Prédictions chargées", len(records), border=True)
+            st.metric("Prédictions chargées", len(current_records), border=True)
             st.metric("Alertes", alerts, border=True)
             st.metric("Clients concernés", len(customers), border=True)
             st.metric("Score de fraude moyen", f"{scores.mean():.1%}" if not scores.empty else "—", border=True)
-        st.caption(f"Dernière transaction : {records[0].get('created_at', 'horodatage indisponible')}")
+        st.caption(f"Dernière transaction : {current_records[0].get('created_at', 'horodatage indisponible')}")
         export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
         compact = pd.DataFrame({
-            "ID client": [record.get("customer", "—") for record in records],
-            "Statut": ["Alerte" if record.get("alert") is True else "Normal" for record in records],
+            "ID client": [record.get("customer", "—") for record in current_records],
+            "Statut": ["Alerte" if record.get("alert") is True else "Normal" for record in current_records],
             "Score de fraude": pd.to_numeric(frame.get("risk_score"), errors="coerce"),
-            "Heure": [record.get("created_at", "—") for record in records],
+            "Heure": [record.get("created_at", "—") for record in current_records],
         })
         st.dataframe(
             compact,
@@ -105,6 +113,10 @@ with overview_tab:
         )
     else:
         st.info("Aucune prédiction récente. Le tableau se remplira dès que le producteur enverra des transactions.")
+
+
+with overview_tab:
+    render_latest_predictions()
 
 with analytics_tab:
     render_analytics(records)
