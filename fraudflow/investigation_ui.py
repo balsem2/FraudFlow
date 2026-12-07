@@ -42,8 +42,14 @@ def render_analytics(records):
     left, right = st.columns(2)
     with left:
         bins = [i / 10 for i in range(11)]
-        grouped = frame.assign(score_range=pd.cut(frame["risk_score"].clip(0, 1), bins=bins, include_lowest=True))
-        distribution = grouped.groupby("score_range", observed=False).size()
+        labels = [f"{i / 10:.1f}–{(i + 1) / 10:.1f}" for i in range(10)]
+        score_ranges = pd.cut(
+            frame["risk_score"].clip(0, 1),
+            bins=bins,
+            labels=labels,
+            include_lowest=True,
+        )
+        distribution = score_ranges.value_counts(sort=False).rename_axis("Score range")
         st.bar_chart(distribution, alt="Nombre de transactions par tranche de score de risque")
     with right:
         by_status = frame.assign(status=frame["alert"].map({True: "Alerte", False: "Normal"}))
