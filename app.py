@@ -49,7 +49,7 @@ with st.sidebar:
         st.caption(f"Statut : {st.session_state.get('simulation_status', 'À vérifier')}")
     if st.button("Actualiser les données", icon=":material/refresh:", width="stretch"):
         latest_transactions.clear()
-    st.caption("Les dernières prédictions s’actualisent automatiquement toutes les 5 secondes.")
+    st.caption("Le tableau avance transaction par transaction pendant la simulation.")
 
 try:
     records = latest_transactions()
@@ -67,15 +67,21 @@ overview_tab, analytics_tab, alerts_tab, customer_tab = st.tabs(
     on_change="rerun",
 )
 
-@st.fragment(run_every="5s")
+@st.fragment(run_every="1s")
 def render_latest_predictions():
     st.subheader("Dernières prédictions")
-    try:
-        current_records = latest_transactions()
-    except Exception as error:
-        st.error("Impossible d’actualiser les dernières prédictions AWS.")
-        st.caption(f"Détail technique : {type(error).__name__}")
-        return
+    simulation_running = st.session_state.get("simulation_status") == "En cours"
+    should_load = simulation_running or "latest_predictions_snapshot" not in st.session_state
+    if should_load:
+        try:
+            current_records = latest_transactions()
+            st.session_state["latest_predictions_snapshot"] = current_records
+        except Exception as error:
+            st.error("Impossible d’actualiser les dernières prédictions AWS.")
+            st.caption(f"Détail technique : {type(error).__name__}")
+            return
+    else:
+        current_records = st.session_state["latest_predictions_snapshot"]
 
     if current_records:
         frame = pd.DataFrame(current_records)

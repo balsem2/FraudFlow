@@ -13,9 +13,9 @@ def dashboard_history():
     return DynamoHistory()
 
 
-@st.cache_data(ttl=5)
+@st.cache_data(ttl=1)
 def latest_transactions():
-    """Fetch the latest persisted transactions; refresh the cache every 5 seconds."""
+    """Fetch the latest persisted transactions; refresh the cache every second."""
     return dashboard_history().recent(limit=1000)
 
 
