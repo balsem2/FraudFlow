@@ -115,6 +115,28 @@ def _publish_alert(queue, item):
     )
 
 
+def _publish_email_alert(item):
+    topic_arn = os.getenv("FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN")
+    if not topic_arn:
+        return
+    import boto3
+
+    score = float(item["risk_score"])
+    subject = f"FraudFlow: transaction alert (score {score:.3f})"
+    message = (
+        "FraudFlow detected a transaction above the configured risk threshold.\n\n"
+        f"Transaction: {item['transaction_id']}\n"
+        f"Risk score: {score:.4f}\n"
+        f"Alert threshold: {float(item['threshold']):.4f}\n"
+        f"Category: {item.get('category', 'unknown')}\n"
+        f"Amount: {item.get('amount', 'unknown')}\n"
+        f"Created at: {item.get('created_at', 'unknown')}\n\n"
+        "This is a risk alert for human review, not a confirmed fraud finding. "
+        "Open the FraudFlow dashboard to review the investigation."
+    )
+    boto3.client("sns").publish(TopicArn=topic_arn, Subject=subject[:100], Message=message)
+
+
 def _process_transaction(transaction, runtime, table, queue, investigation_indicators=None):
     transaction = _validate_transaction(transaction)
     created_at = _timestamp(transaction.get("timestamp"))
@@ -156,6 +178,7 @@ def _process_transaction(transaction, runtime, table, queue, investigation_indic
 
     if item.get("alert") and item.get("investigation_status") == "pending":
         _publish_alert(queue, item)
+        _publish_email_alert(item)
 
 
 def handler(event, context):

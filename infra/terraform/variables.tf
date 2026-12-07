@@ -4,6 +4,16 @@ variable "aws_region" {
   default     = "eu-north-1"
 }
 
+variable "fraud_alert_email" {
+  description = "Email address to receive a confirmation request and fraud alert notifications."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.fraud_alert_email == "" || can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", var.fraud_alert_email))
+    error_message = "fraud_alert_email must be empty or a valid email address."
+  }
+}
+
 variable "project_name" {
   description = "Lowercase project prefix used for AWS resource names."
   type        = string

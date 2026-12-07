@@ -21,6 +21,18 @@ resource "aws_sns_topic" "dlq_alerts" {
   tags = local.common_tags
 }
 
+resource "aws_sns_topic" "fraud_alerts" {
+  name = "${var.project_name}-fraud-alerts"
+  tags = local.common_tags
+}
+
+resource "aws_sns_topic_subscription" "fraud_alert_email" {
+  count     = var.fraud_alert_email == "" ? 0 : 1
+  topic_arn = aws_sns_topic.fraud_alerts.arn
+  protocol  = "email"
+  endpoint  = var.fraud_alert_email
+}
+
 resource "aws_sns_topic_policy" "dlq_alerts" {
   arn = aws_sns_topic.dlq_alerts.arn
 

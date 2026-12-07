@@ -106,6 +106,11 @@ resource "aws_iam_role_policy" "lambda_detection" {
         Action   = ["sqs:SendMessage"]
         Resource = [aws_sqs_queue.investigation.arn]
       },
+      {
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = [aws_sns_topic.fraud_alerts.arn]
+      },
     ]
   })
 }
@@ -187,10 +192,11 @@ resource "aws_lambda_function" "detection" {
 
   environment {
     variables = {
-      FRAUDFLOW_TABLE_NAME         = aws_dynamodb_table.transactions.name
-      FRAUDFLOW_SAGEMAKER_ENDPOINT = var.sagemaker_endpoint_name
-      FRAUDFLOW_ALERT_QUEUE_URL    = aws_sqs_queue.investigation.url
-      FRAUDFLOW_CUSTOMER_INDEX     = "customer-history-index"
+      FRAUDFLOW_TABLE_NAME             = aws_dynamodb_table.transactions.name
+      FRAUDFLOW_SAGEMAKER_ENDPOINT     = var.sagemaker_endpoint_name
+      FRAUDFLOW_ALERT_QUEUE_URL        = aws_sqs_queue.investigation.url
+      FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN = aws_sns_topic.fraud_alerts.arn
+      FRAUDFLOW_CUSTOMER_INDEX         = "customer-history-index"
     }
   }
 

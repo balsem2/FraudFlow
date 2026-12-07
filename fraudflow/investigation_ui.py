@@ -1,74 +1,188 @@
-"""Presentation only. No scoring, history access or LLM calls here."""
-import streamlit as st
+﻿"""Read and present recent FraudFlow transactions from DynamoDB."""
+
 import os
+
+import pandas as pd
+import streamlit as st
 
 
 @st.cache_resource
-def investigation_history():
+def dashboard_history():
     from fraudflow.aws_adapters import DynamoHistory
 
     return DynamoHistory()
 
 
-def render_investigation_center():
-    st.subheader('Centre d’investigation', icon=':material/troubleshoot:')
-    st.caption('Alertes et investigations enregistrées dans AWS. Les scores simulés de l’onglet Scoring ne déclenchent pas d’investigation.')
-    if os.getenv('FRAUDFLOW_BACKEND') != 'aws':
-        st.info('Connectez le dashboard au backend AWS pour consulter les investigations.')
+@st.cache_data(ttl=10)
+def latest_transactions():
+    """Fetch the latest persisted transactions; Streamlit refreshes this cache every 10s."""
+    return dashboard_history().recent(limit=1000)
+
+
+def render_analytics(records):
+    st.subheader("Distribution des scores")
+    if not records:
+        st.info("Aucune prédiction enregistrée pour le moment.")
         return
-    st.button('Actualiser les investigations', key='refresh_investigations')
-    try:
-        records = investigation_history().recent(limit=1000)
-    except Exception:
-        st.error('Impossible de charger les investigations depuis AWS. Vérifiez la connexion et les droits DynamoDB, puis actualisez.')
+
+    frame = pd.DataFrame(records)
+    if "risk_score" not in frame:
+        st.info("Les prédictions chargées ne contiennent pas de scores.")
         return
-    alerts = {str(row.get('transaction_id') or row.get('id')): row
-              for row in records if row.get('alert') is True}
+
+    frame["risk_score"] = pd.to_numeric(frame["risk_score"], errors="coerce")
+    frame = frame.dropna(subset=["risk_score"])
+    if frame.empty:
+        st.info("Aucun score numérique exploitable.")
+        return
+    if "alert" not in frame:
+        frame["alert"] = False
+    frame["alert"] = frame["alert"].fillna(False).astype(bool)
+
+    left, right = st.columns(2)
+    with left:
+        bins = [i / 10 for i in range(11)]
+        grouped = frame.assign(score_range=pd.cut(frame["risk_score"].clip(0, 1), bins=bins, include_lowest=True))
+        distribution = grouped.groupby("score_range", observed=False).size()
+        st.bar_chart(distribution, alt="Nombre de transactions par tranche de score de risque")
+    with right:
+        by_status = frame.assign(status=frame["alert"].map({True: "Alerte", False: "Normal"}))
+        st.box_chart(by_status, x="status", y="risk_score", color="status", alt="Distribution des scores pour les alertes et les transactions normales")
+
+    if "created_at" in frame:
+        timestamps = pd.to_datetime(frame["created_at"], utc=True, errors="coerce")
+        trend = frame.assign(timestamp=timestamps).dropna(subset=["timestamp"])
+        if not trend.empty:
+            st.subheader("Scores au fil du temps")
+            trend = trend.set_index("timestamp").sort_index()
+            st.line_chart(trend["risk_score"], alt="Évolution des scores de risque dans le temps")
+
+
+def render_alert_center(records):
+    st.subheader("Centre des alertes", icon=":material/notifications_active:")
+    alerts = [record for record in records if record.get("alert") is True]
     if not alerts:
-        st.info('Aucune alerte parmi les 1 000 dernières transactions. Les investigations apparaîtront après le traitement des alertes par le pipeline AWS.')
+        st.info("Aucune alerte dans les transactions récentes chargées.")
         return
-    selected = st.selectbox(
-        'Alerte à examiner', list(alerts), key='investigation_alert',
-        format_func=lambda key: f"{key} · {alerts[key].get('category', '—')} · {alerts[key].get('investigation_status', 'disponible' if alerts[key].get('investigation') else 'indisponible')}",
+
+    frame = pd.DataFrame(alerts)
+    columns = [
+        name for name in ["created_at", "transaction_id", "customer", "category", "amount", "risk_score", "threshold", "investigation_status"]
+        if name in frame
+    ]
+    st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions signalées par le modèle pour examen")
+    export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
+    st.download_button(
+        "Télécharger les alertes en CSV",
+        export.to_csv(index=False).encode("utf-8-sig"),
+        "fraudflow-alerts.csv",
+        "text/csv",
+        icon=":material/download:",
     )
-    record = alerts[selected]
+
+
+def render_customer_risk_ranking(records):
+    st.subheader("Classement du risque par client", icon=":material/groups:")
+    if not records:
+        st.info("Aucune transaction disponible pour établir le classement.")
+        return
+
+    frame = pd.DataFrame(records)
+    if "customer" not in frame or "risk_score" not in frame:
+        st.info("Les transactions ne contiennent pas les champs client et score nécessaires.")
+        return
+    frame["risk_score"] = pd.to_numeric(frame["risk_score"], errors="coerce")
+    frame = frame.dropna(subset=["customer", "risk_score"])
+    if frame.empty:
+        st.info("Aucun score client exploitable.")
+        return
+    if "alert" not in frame:
+        frame["alert"] = False
+
+    ranking = frame.groupby("customer", as_index=False).agg(
+        predictions=("risk_score", "size"),
+        max_score=("risk_score", "max"),
+        average_score=("risk_score", "mean"),
+        alerts=("alert", "sum"),
+    ).sort_values(["max_score", "alerts"], ascending=False)
+    ranking = ranking.rename(columns={
+        "customer": "Client (identifiant masqué)",
+        "predictions": "Prédictions",
+        "max_score": "Score max",
+        "average_score": "Score moyen",
+        "alerts": "Alertes",
+    })
+    st.caption("AWS masque les identifiants clients dans DynamoDB ; le classement utilise ces identifiants pseudonymisés.")
+    st.dataframe(ranking, hide_index=True, width="stretch", alt="Classement des clients par score de risque")
+
+
+def render_customer_investigation(records):
+    st.subheader("Investigation client", icon=":material/person_search:")
+    customers = sorted({str(row.get("customer")) for row in records if row.get("customer")})
+    if not customers:
+        st.info("Les profils apparaîtront après réception de transactions AWS.")
+        return
+
+    customer = st.selectbox("Sélectionner un client (identifiant masqué)", customers, key="customer_investigation")
+    customer_records = [row for row in records if str(row.get("customer")) == customer]
+    customer_alerts = [row for row in customer_records if row.get("alert") is True]
+    latest = customer_records[0]
     with st.container(horizontal=True):
-        st.metric('Score de risque', f"{float(record.get('risk_score', 0)):.4f}")
-        st.metric('Seuil appliqué', f"{float(record.get('threshold', 0)):.4f}")
-        st.metric('Montant', f"{float(record.get('amount', 0)):,.2f}")
-    render_investigation(record)
+        st.metric("Dernier score", f"{float(latest.get('risk_score', 0)):.4f}", border=True)
+        st.metric("Prédictions", len(customer_records), border=True)
+        st.metric("Alertes", len(customer_alerts), border=True)
+
+    if customer_alerts:
+        st.warning("Client signalé : examinez les alertes. Un score élevé indique un risque, pas une fraude confirmée.")
+        options = {str(row.get("transaction_id") or row.get("id")): row for row in customer_alerts}
+        transaction_id = st.selectbox("Alerte à examiner", list(options), key="customer_alert_detail")
+        render_investigation(options[transaction_id])
+    else:
+        st.success("Aucune alerte enregistrée pour ce client dans les transactions récentes.")
+
+    st.subheader("Transactions récentes du client")
+    frame = pd.DataFrame(customer_records)
+    columns = [name for name in ["created_at", "transaction_id", "category", "amount", "risk_score", "threshold", "alert", "investigation_status"] if name in frame]
+    st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions récentes du client sélectionné")
 
 
 def render_investigation(record):
-    investigation = record.get('investigation')
+    investigation = record.get("investigation")
     if not investigation:
-        if record.get('investigation_status') == 'pending':
-            st.info('Investigation en attente de traitement.')
-            return
-        if record.get('investigation_status') == 'processing':
-            st.info('Investigation en cours.')
-            return
-        st.caption('Investigation non déclenchée ou indisponible pour cette ancienne analyse.')
+        status = record.get("investigation_status")
+        if status == "pending":
+            st.info("Investigation en attente de traitement.")
+        elif status == "processing":
+            st.info("Investigation en cours.")
+        else:
+            st.caption("Investigation indisponible ou non déclenchée pour cette transaction.")
         return
-    st.subheader('Investigation après alerte')
-    if investigation.get('orchestration') == 'llm_tool_loop':
+
+    st.subheader("Investigation après alerte")
+    if investigation.get("orchestration") == "llm_tool_loop":
         st.caption(f"Agent avec outils · {investigation.get('turns', 0)} tours · {investigation.get('stop_reason', '')}")
-        if investigation.get('status') != 'completed':
-            st.warning('Investigation incomplete : la decision XGBoost reste conservee. Examen humain requis.')
-        with st.expander('Outils consultes et constats'):
-            st.json(investigation.get('tool_trace', []))
+        if investigation.get("status") != "completed":
+            st.warning("Investigation incomplète : la décision XGBoost est conservée. Examen humain requis.")
+        with st.expander("Outils consultés et constats"):
+            st.json(investigation.get("tool_trace", []))
+
     st.write(f"Cause probable : {investigation.get('probable_cause', 'indéterminée')}")
-    st.write(f"Confiance : {investigation.get('confidence', 'faible')} — appréciation non calibrée")
-    st.text(investigation.get('explanation', ''))
-    st.write('Action recommandée : ' + investigation.get('recommendation', 'Examen manuel.'))
-    st.caption(f"Mode : {investigation.get('backend', 'indisponible')} · État : {investigation.get('status')} · "
-               f"Contexte : {investigation.get('context_source', 'inconnu')}. Aucune action exécutée automatiquement.")
-    if investigation.get('timestamp_source') == 'simulated_intraday':
-        st.info('Vitesse horaire calculee sur des horaires simules, pas sur des heures observees dans BankSim.')
-    if investigation.get('indicators'):
-        with st.expander('Indicateurs calculés sur l’historique antérieur'):
-            st.json(investigation['indicators'])
-    if investigation.get('model_factors'):
-        st.caption('Importances globales XGBoost : ni contributions locales SHAP ni preuve de causalité.')
-        st.dataframe(investigation['model_factors'], hide_index=True,
-                     alt='Principales variables selon les importances globales du modèle')
+    st.write(f"Confiance : {investigation.get('confidence', 'faible')} · appréciation non calibrée")
+    st.text(investigation.get("explanation", ""))
+    st.write(f"Action recommandée : {investigation.get('recommendation', 'Examen manuel.')}")
+    st.caption(
+        f"Mode : {investigation.get('backend', 'indisponible')} · État : {investigation.get('status')} · "
+        f"Contexte : {investigation.get('context_source', 'inconnu')}. Aucune action exécutée automatiquement."
+    )
+    if investigation.get("timestamp_source") == "simulated_intraday":
+        st.info("La vitesse horaire utilise des horaires simulés, pas des heures observées dans BankSim.")
+    if investigation.get("indicators"):
+        with st.expander("Indicateurs calculés sur l’historique antérieur"):
+            st.json(investigation["indicators"])
+    if investigation.get("model_factors"):
+        st.caption("Importances globales XGBoost : elles ne représentent ni contributions SHAP ni preuve de causalité.")
+        st.dataframe(
+            investigation["model_factors"],
+            hide_index=True,
+            alt="Variables les plus importantes selon les importances globales du modèle",
+        )
