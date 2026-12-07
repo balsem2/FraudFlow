@@ -8,6 +8,7 @@ from fraudflow.investigation_ui import (
     render_customer_investigation,
     render_customer_risk_ranking,
 )
+from fraudflow.simulation_control import control_simulation
 
 st.set_page_config(
     page_title="FraudFlow | Détection de fraude",
@@ -20,10 +21,36 @@ st.caption("Prédictions et alertes récentes du pipeline AWS")
 
 with st.sidebar:
     st.subheader("Flux de transactions")
-    st.caption("La simulation est pilotée par le producteur EC2 configuré dans AWS.")
+    st.caption("Démarre une simulation à la demande. Chaque lancement traite au plus 1 000 transactions, sans boucle.")
+    with st.container(border=True):
+        st.markdown("**Simulation en direct**")
+        if st.button("Démarrer la simulation", icon=":material/play_arrow:", type="primary", width="stretch"):
+            try:
+                message = control_simulation("start")
+                st.session_state["simulation_status"] = "En cours"
+                st.success(message)
+            except Exception as error:
+                st.error("Impossible de démarrer la simulation AWS.")
+                st.caption(f"Détail technique : {type(error).__name__}")
+        if st.button("Arrêter la simulation", icon=":material/stop:", width="stretch"):
+            try:
+                control_simulation("stop")
+                st.session_state["simulation_status"] = "Arrêtée"
+                st.success("La simulation est arrêtée. Les transactions déjà envoyées continuent leur traitement.")
+            except Exception as error:
+                st.error("Impossible d’arrêter la simulation AWS.")
+                st.caption(f"Détail technique : {type(error).__name__}")
+        if st.button("Vérifier le statut", icon=":material/refresh:", width="stretch"):
+            try:
+                active = control_simulation("status")
+                st.session_state["simulation_status"] = "En cours" if active == "active" else "Arrêtée"
+            except Exception as error:
+                st.error("Impossible de vérifier le statut AWS.")
+                st.caption(f"Détail technique : {type(error).__name__}")
+        st.caption(f"Statut : {st.session_state.get('simulation_status', 'À vérifier')}")
     if st.button("Actualiser les données", icon=":material/refresh:", width="stretch"):
         latest_transactions.clear()
-    st.caption("Actualisation manuelle disponible ; les données mises en cache expirent après 10 secondes.")
+    st.caption("Les données sont actualisées manuellement ; le cache expire après 10 secondes.")
 
 try:
     records = latest_transactions()
@@ -52,10 +79,23 @@ with overview_tab:
             st.metric("Prédictions chargées", len(records), border=True)
             st.metric("Alertes", alerts, border=True)
             st.metric("Clients concernés", len(customers), border=True)
-            st.metric("Score moyen", f"{scores.mean():.1%}" if not scores.empty else "—", border=True)
+            st.metric("Score de fraude moyen", f"{scores.mean():.1%}" if not scores.empty else "—", border=True)
         st.caption(f"Dernière transaction : {records[0].get('created_at', 'horodatage indisponible')}")
         export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
-        st.dataframe(export, hide_index=True, width="stretch", alt="Dernières transactions analysées par FraudFlow")
+        compact = pd.DataFrame({
+            "Statut": ["Alerte" if record.get("alert") is True else "Normal" for record in records],
+            "Score de fraude": pd.to_numeric(frame.get("risk_score"), errors="coerce"),
+            "Heure": [record.get("created_at", "—") for record in records],
+        })
+        st.dataframe(
+            compact,
+            hide_index=True,
+            width="stretch",
+            alt="Dernières prédictions : statut, score de fraude et heure",
+            column_config={
+                "Score de fraude": st.column_config.NumberColumn(format="%.4f"),
+            },
+        )
         st.download_button(
             "Télécharger les prédictions récentes en CSV",
             export.to_csv(index=False).encode("utf-8-sig"),

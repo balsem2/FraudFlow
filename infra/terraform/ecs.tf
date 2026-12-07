@@ -183,6 +183,19 @@ resource "aws_iam_role_policy" "ecs_dashboard" {
         Action   = ["sqs:SendMessage"]
         Resource = [aws_sqs_queue.investigation.arn]
       },
+      {
+        Effect = "Allow"
+        Action = ["ssm:SendCommand"]
+        Resource = [
+          "arn:aws:ssm:${var.aws_region}::document/AWS-RunShellScript",
+          var.enable_ec2_producer ? aws_instance.producer[0].arn : "arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:instance/disabled",
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]
+        Resource = "*"
+      },
     ]
   })
 }
