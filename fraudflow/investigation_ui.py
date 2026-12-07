@@ -85,7 +85,7 @@ def render_alert_center(records):
         if name in frame
     ]
     st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions signalées par le modèle pour examen")
-    st.caption("Les alertes ne déclenchent ni analyse IA ni email automatiquement.")
+    st.caption("Chaque nouvelle alerte reçoit automatiquement une investigation. Un email unique est envoyé quand l’explication LLM est prête.")
     options = {
         f"{row.get('transaction_id', 'ID inconnu')} · score {float(row.get('risk_score', 0)):.3f}": row
         for row in alerts
@@ -96,7 +96,7 @@ def render_alert_center(records):
     if notification_status == "sent":
         st.success("Analyse terminée ; le résultat a déjà été envoyé par email.")
     elif notification_status in {"requested", "sending"}:
-        st.info("Analyse demandée. L’email sera envoyé une seule fois quand elle sera terminée.")
+        st.info("Investigation en cours. L’email sera envoyé une seule fois quand l’explication LLM sera prête.")
     elif st.button("Lancer l’analyse et m’envoyer le résultat", icon=":material/manage_search:", key="start_manual_analysis"):
         try:
             dashboard_history().request_manual_investigation(str(selected["transaction_id"]))

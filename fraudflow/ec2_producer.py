@@ -54,9 +54,8 @@ def run(data, checkpoint, queue_url, run_id, client, limit=100, interval=1, min_
                     tx = {key: row[key] for key in FEATURES}
                     for key in CATEGORICAL:
                         tx[key] = str(tx[key]).strip().strip("'\"")
-                    cycle_suffix = f":cycle-{state['cycle']}" if state['cycle'] else ''
                     tx.update(step=step, amount=float(row['amount']),
-                        transaction_id=f"{run_id}:{identity['dataset'][:16]}:{row_index}{cycle_suffix}",
+                        transaction_id=f"{run_id}:{identity['dataset'][:16]}:{row_index}",
                         timestamp=datetime.now(timezone.utc).isoformat(), schema_version=1)
                     state['pending'] = tx
                     save(checkpoint, state)

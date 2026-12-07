@@ -31,6 +31,9 @@ class FakeTable:
     def put_item(self, **request):
         self.items.append(request["Item"])
 
+    def update_item(self, **request):
+        self.items[-1]["investigation_dispatch_status"] = "queued"
+
 
 class FakeQueue:
     def __init__(self):
@@ -69,9 +72,10 @@ class DetectionLambdaTests(unittest.TestCase):
             "category": "es_transportation",
         }
 
-    def test_handler_scores_and_persists_without_auto_investigation(self):
+    def test_handler_scores_persists_and_queues_one_result_email(self):
         runtime = FakeRuntime()
         table = FakeTable()
+        queue = FakeQueue()
         record = self.transaction()
         event = {
             "Records": [{
@@ -83,9 +87,10 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
         ):
             result = handler(event, None)
 
@@ -93,10 +98,15 @@ class DetectionLambdaTests(unittest.TestCase):
         self.assertTrue(table.items[0]["alert"])
         self.assertNotEqual(table.items[0]["customer"], record["customer"])
         self.assertEqual(table.items[0]["investigation_status"], "pending")
+        self.assertEqual(table.items[0]["email_notification_status"], "requested")
+        self.assertEqual(len(queue.messages), 1)
+        message = json.loads(queue.messages[0]["MessageBody"])
+        self.assertEqual(message, {"transaction_id": "tx-1", "notify_email": True})
 
     def test_handler_rejects_training_label_with_partial_failure(self):
         runtime = FakeRuntime()
         table = FakeTable()
+        queue = FakeQueue()
         record = dict(self.transaction(), fraud=1)
         event = {
             "Records": [{
@@ -108,9 +118,10 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
         ):
             result = handler(event, None)
 
@@ -121,6 +132,7 @@ class DetectionLambdaTests(unittest.TestCase):
     def test_synthetic_scenario_persists_indicators_but_not_expected_causes(self):
         runtime = FakeRuntime()
         table = FakeTable()
+        queue = FakeQueue()
         transaction = self.transaction()
         indicators = self.investigation_indicators()
         payload = {
@@ -134,9 +146,10 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
+            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
         ):
             result = handler(event, None)
 
@@ -145,10 +158,12 @@ class DetectionLambdaTests(unittest.TestCase):
         self.assertEqual(set(table.items[0]["investigation_indicators"]), INDICATOR_FIELDS)
         self.assertNotIn("investigation_cause", table.items[0])
         self.assertEqual(table.items[0]["investigation_status"], "pending")
+        self.assertEqual(len(queue.messages), 1)
 
     def test_synthetic_scenario_rejects_cause_label(self):
         runtime = FakeRuntime()
         table = FakeTable()
+        queue = FakeQueue()
         transaction = self.transaction()
         payload = {
             "scenario_version": 1,
@@ -164,7 +179,7 @@ class DetectionLambdaTests(unittest.TestCase):
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
         ):
             result = handler(event, None)
 
@@ -176,13 +191,14 @@ class DetectionLambdaTests(unittest.TestCase):
         runtime = FakeRuntime()
         table = FakeTable()
         event = {"Records": [{"messageId": "message-bad", "body": "not-json"}]}
+        queue = FakeQueue()
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
         }
 
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
         ):
             result = handler(event, None)
 

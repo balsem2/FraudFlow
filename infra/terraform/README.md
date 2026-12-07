@@ -141,22 +141,25 @@ apply an unreviewed full-stack plan to work around a denial.
 The Cognito app-client secret is a computed Terraform value; keep the local state
 private and encrypted, and never commit or share the state or plan files.
 
-## Manual alert investigation and email
+## One-time alert investigation and email
 
-New scores are saved to DynamoDB without automatically starting the investigation
-agent or sending a fraud email. In the dashboard's **Alerts center**, select an
-alert and choose **Lancer l’analyse et m’envoyer le résultat**. This queues one
-investigation. When it completes, the investigation Lambda sends its result
-through the confirmed fraud-alert SNS email subscription. DynamoDB records the
-request status so repeated clicks cannot generate repeated emails for the same
-transaction. Older queue messages without a dashboard request are acknowledged
-without starting investigations.
+Each newly stored alert starts one investigation. When the LLM investigation
+completes, the investigation Lambda sends the score, explanation, probable cause,
+and recommended action through the confirmed fraud-alert SNS email subscription.
+DynamoDB keeps a dispatch marker per transaction, so an SQS retry or another
+simulation pass cannot send the same transaction's email again. The EC2 demo is
+configured for a single pass of 1,000 rows and then stops. Transaction IDs stay
+stable across passes. Older queue messages without an explicit notification
+request are acknowledged without starting an investigation.
+
+For an older alert that has not been investigated, the dashboard's
+**Alerts center** also offers **Lancer l’analyse et m’envoyer le résultat**.
 
 ```text
 EC2 producer -> transaction SQS -> detection Lambda -> SageMaker -> DynamoDB
-Dashboard button -> investigation SQS FIFO -> investigation Lambda -> Groq
-                                                              |-> DynamoDB
-                                                              |-> SNS -> email
+                                                   |-> investigation SQS FIFO -> investigation Lambda -> Groq
+                                                                                     |-> DynamoDB
+                                                                                     |-> SNS -> email
 ```
 
 The investigation consumer, SNS publish permission, and dashboard queue access

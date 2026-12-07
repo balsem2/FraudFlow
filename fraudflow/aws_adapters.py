@@ -153,6 +153,7 @@ class DynamoHistory:
             Key={"transaction_id": transaction_id},
             UpdateExpression=(
                 "SET email_notification_status = :requested, "
+                "investigation_dispatch_status = :queued, "
                 "investigation_status = if_not_exists(investigation_status, :pending)"
             ),
             ConditionExpression=(
@@ -161,6 +162,7 @@ class DynamoHistory:
             ),
             ExpressionAttributeValues={
                 ":requested": "requested",
+                ":queued": "queued",
                 ":pending": "pending",
                 ":alert": True,
             },
@@ -178,7 +180,7 @@ class DynamoHistory:
         except Exception:
             self.table.update_item(
                 Key={"transaction_id": transaction_id},
-                UpdateExpression="REMOVE email_notification_status",
+                UpdateExpression="REMOVE email_notification_status, investigation_dispatch_status",
                 ConditionExpression="email_notification_status = :requested",
                 ExpressionAttributeValues={":requested": "requested"},
             )

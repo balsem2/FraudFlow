@@ -41,7 +41,7 @@ class EC2ProducerTests(unittest.TestCase):
             run(data, checkpoint, 'queue', 'run', client, interval=0)
             self.assertEqual(client.send_message.call_args_list[0], client.send_message.call_args_list[1])
 
-    def test_repeat_replays_with_unique_ids_and_resumes_pending_send(self):
+    def test_repeat_replays_with_stable_ids_and_resumes_pending_send(self):
         with tempfile.TemporaryDirectory() as folder:
             data, checkpoint = Path(folder)/'data.csv', Path(folder)/'checkpoint.json'
             data.write_text("step,customer,age,gender,zipcodeOri,merchant,zipMerchant,category,amount,fraud\n"
@@ -57,8 +57,8 @@ class EC2ProducerTests(unittest.TestCase):
                 json.loads(call.kwargs['MessageBody'])
                 for call in client.send_message.call_args_list
             ]
-            self.assertEqual(len({item['transaction_id'] for item in attempts}), 4)
-            self.assertNotEqual(attempts[0]['transaction_id'], attempts[2]['transaction_id'])
+            self.assertEqual(len({item['transaction_id'] for item in attempts}), 2)
+            self.assertEqual(attempts[0]['transaction_id'], attempts[2]['transaction_id'])
             self.assertEqual(json.loads(checkpoint.read_text())['cycle'], 1)
 
             retry_client = MagicMock()

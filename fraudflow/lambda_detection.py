@@ -19,6 +19,7 @@ def _clients():
     return (
         boto3.client("sagemaker-runtime"),
         boto3.resource("dynamodb").Table(os.environ["FRAUDFLOW_TABLE_NAME"]),
+        boto3.client("sqs"),
     )
 
 
@@ -95,13 +96,52 @@ def _build_item(transaction, prediction, created_at, investigation_indicators=No
         "model_version": str(prediction["model_version"]),
         "investigation_status": "pending" if prediction["alert"] else "not_required",
     }
+    if prediction["alert"]:
+        item["email_notification_status"] = "requested"
     if investigation_indicators is not None:
         item["synthetic_scenario"] = True
         item["investigation_indicators"] = _decimal_values(investigation_indicators)
     return item
 
 
-def _process_transaction(transaction, runtime, table, investigation_indicators=None):
+def _publish_alert(queue, table, item):
+    """Dispatch a single investigation for this new alert, with retry support."""
+    try:
+        table.update_item(
+            Key={"transaction_id": item["transaction_id"]},
+            UpdateExpression="SET investigation_dispatch_status = :queued",
+            ConditionExpression=(
+                "email_notification_status = :requested "
+                "AND attribute_not_exists(investigation_dispatch_status)"
+            ),
+            ExpressionAttributeValues={":requested": "requested", ":queued": "queued"},
+        )
+    except Exception as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return
+        raise
+
+    deduplication_id = hashlib.sha256(
+        f"{item['transaction_id']}:{item['model_version']}:automatic-investigation-email-v1".encode("utf-8")
+    ).hexdigest()
+    try:
+        queue.send_message(
+            QueueUrl=os.environ["FRAUDFLOW_ALERT_QUEUE_URL"],
+            MessageBody=json.dumps({"transaction_id": item["transaction_id"], "notify_email": True}),
+            MessageGroupId=item["customer_hash"],
+            MessageDeduplicationId=deduplication_id,
+        )
+    except Exception:
+        table.update_item(
+            Key={"transaction_id": item["transaction_id"]},
+            UpdateExpression="REMOVE investigation_dispatch_status",
+            ConditionExpression="investigation_dispatch_status = :queued",
+            ExpressionAttributeValues={":queued": "queued"},
+        )
+        raise
+
+
+def _process_transaction(transaction, runtime, table, queue, investigation_indicators=None):
     transaction = _validate_transaction(transaction)
     created_at = _timestamp(transaction.get("timestamp"))
     request = {key: transaction[key] for key in FEATURES}
@@ -140,12 +180,14 @@ def _process_transaction(transaction, runtime, table, investigation_indicators=N
             raise
         item = existing
 
-    # Alerts are stored for review. Investigation and email are user-triggered
-    # from the dashboard, so a running producer cannot send repeated emails.
+    # New alerts are investigated once. Replayed rows retain their first
+    # transaction ID and DynamoDB's dispatch marker prevents duplicate emails.
+    if item.get("alert") and item.get("email_notification_status") == "requested":
+        _publish_alert(queue, table, item)
 
 
 def handler(event, context):
-    runtime, table = _clients()
+    runtime, table, queue = _clients()
     failures = []
     for record in event.get("Records", []):
         try:
@@ -177,6 +219,7 @@ def handler(event, context):
                 transaction,
                 runtime,
                 table,
+                queue,
                 investigation_indicators,
             )
         except Exception as error:

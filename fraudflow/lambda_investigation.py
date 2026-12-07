@@ -217,8 +217,8 @@ def handler(event, context):
             transaction_id = body.get("transaction_id")
             if not isinstance(transaction_id, str) or not transaction_id:
                 raise ValueError("transaction_id is required")
-            # Ignore legacy producer-generated messages; only dashboard clicks
-            # are allowed to start an investigation or request an email.
+            # Ignore legacy queue entries; only explicitly dispatched new alerts
+            # or dashboard requests can start an investigation or send email.
             if body.get("notify_email") is not True:
                 continue
             _investigate(table, transaction_id)
