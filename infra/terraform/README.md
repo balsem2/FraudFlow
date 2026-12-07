@@ -371,6 +371,13 @@ The test transaction must exceed the SageMaker alert threshold for the Groq
 investigation to run. The local expected-cause labels remain available for
 evaluation only; they are not uploaded or sent to AWS.
 
+When this feature is enabled, **Start simulation** downloads the sanitized
+scenario artifact to the EC2 producer and sends up to 1,000 scenario rows in one
+non-repeating run. The dashboard investigation view shows the detailed LLM
+analysis and the checked indicators; the notification email contains a short
+cause and evidence summary. IP, device, and location changes in these scenarios
+are synthetic demonstration signals, not observations from real customers.
+
 The inference image must use a single-platform Docker manifest without BuildKit
 provenance; SageMaker rejects the OCI image index produced by default attestations.
 Build and push it from the repository root:

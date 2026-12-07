@@ -49,7 +49,7 @@ def groq_chat_completion(model, api_key, messages, timeout, tools=None, tool_cho
     return choice['message']
 
 
-from fraudflow.investigation import ACTIONS, CAUSES, DISCLAIMER, indicators, probable_causes
+from fraudflow.investigation import ACTIONS, CAUSES, DISCLAIMER, NO_CONFIRMED_CAUSE, indicators, probable_causes
 from fraudflow.scenario_context import validate_investigation_indicators
 
 FIELDS = {
@@ -68,8 +68,10 @@ DESCRIPTIONS = {
 TOOLS = [dict(type='function', function=dict(name=name, description=description,
          parameters=dict(type='object', properties={}, additionalProperties=False)))
          for name, description in DESCRIPTIONS.items()]
-SYSTEM = """Tu es un agent d'investigation apres une alerte XGBoost. Choisis toi-meme
-les outils utiles, lis leurs resultats, puis arrete-toi quand les preuves suffisent.
+SYSTEM = """Tu es un agent d'investigation apres une alerte XGBoost. Consulte obligatoirement
+les quatre outils d'evidence avant de conclure : historique client, historique marchand,
+appareil/IP/geographie, et vitesse des transactions. Ainsi, aucun signal disponible
+n'est ignore. Lis leurs resultats, puis conclus.
 Chaque outil ne peut etre consulte qu'une fois. Utilise les resultats deja recus.
 Quand aucun outil ne reste disponible, fournis immediatement le JSON final.
 Les outils sont limites a la transaction courante. Pas d'autres clients, pas de SQL,
@@ -83,7 +85,7 @@ Ces contraintes sont des garde-fous; choisis librement quels outils consulter.
 Reponse finale JSON uniquement avec exactement :
 {"causes": [codes parmi unusual_amount,new_merchant,high_velocity,new_category,
 unknown_device,unknown_ip,geographic_anomaly,account_takeover],
-"confidence": "faible" ou "moderee", "explanation": "explication courte en francais",
+"confidence": "faible" ou "moderee", "explanation": "analyse detaillee en francais, relie chaque cause aux indicateurs et valeurs observes, distingue faits et limites",
 "action": "manual_review" ou "verify_identity", "evidence_tools": [noms des outils consultes]}.
 Sans preuve suffisante, causes=[] et confidence=faible. Ne donne pas ton raisonnement
 interne; fournis seulement les constats observes et leurs limites."""
@@ -269,7 +271,7 @@ def run_investigation(llm, decision, transaction, context=None, model_factors=No
         orchestration='llm_tool_loop', stop_reason=reason, turns=turns, tool_trace=trace,
         context_source='synthetic' if context.get('synthetic') else 'observed_or_missing',
         timestamp_source=context.get('timestamp_source', 'unavailable'), indicators=observed,
-        causes=sorted(set(answer['causes'])), probable_cause=', '.join(CAUSES[c] for c in answer['causes']) or 'indeterminee',
+        causes=sorted(set(answer['causes'])), probable_cause=', '.join(CAUSES[c] for c in answer['causes']) or NO_CONFIRMED_CAUSE,
         confidence=answer['confidence'], confidence_note='Appreciation non calibree.',
         explanation=DISCLAIMER + ' ' + answer['explanation'], recommendation=ACTIONS[answer['action']],
         evidence_tools=answer['evidence_tools'], model_factors=factors if 'get_model_factors' in used else [],

@@ -85,7 +85,7 @@ def render_alert_center(records):
         if name in frame
     ]
     st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions signalées par le modèle pour examen")
-    st.caption("Chaque nouvelle alerte reçoit une investigation et un email. Si le LLM est indisponible, une explication de secours est envoyée.")
+    st.caption("Chaque nouvelle alerte reçoit une investigation et un email résumé. Sélectionne une alerte pour voir ici l’analyse détaillée et les indicateurs vérifiés.")
     options = {
         f"{row.get('transaction_id', 'ID inconnu')} · score {float(row.get('risk_score', 0)):.3f}": row
         for row in alerts
@@ -96,7 +96,7 @@ def render_alert_center(records):
     if notification_status == "sent":
         st.success("Analyse terminée ; le résultat a déjà été envoyé par email.")
     elif notification_status in {"requested", "sending"}:
-        st.info("Investigation en cours. L’email sera envoyé une seule fois quand l’explication LLM sera prête.")
+        st.info("Investigation en cours. Un seul email résumé sera envoyé quand l’analyse sera prête.")
     elif st.button("Lancer l’analyse et m’envoyer le résultat", icon=":material/manage_search:", key="start_manual_analysis"):
         try:
             dashboard_history().request_manual_investigation(str(selected["transaction_id"]))
@@ -106,6 +106,8 @@ def render_alert_center(records):
         except Exception as error:
             st.error("Impossible de lancer l’analyse. Actualise les données puis réessaie.")
             st.caption(f"Détail technique : {type(error).__name__}")
+    if selected.get("investigation"):
+        render_investigation(selected)
     export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
     st.download_button(
         "Télécharger les alertes en CSV",
@@ -195,7 +197,7 @@ def render_investigation(record):
             st.caption("Investigation indisponible ou non déclenchée pour cette transaction.")
         return
 
-    st.subheader("Investigation après alerte")
+    st.subheader("Investigation détaillée après alerte")
     if investigation.get("orchestration") == "llm_tool_loop":
         st.caption(f"Agent avec outils · {investigation.get('turns', 0)} tours · {investigation.get('stop_reason', '')}")
         if investigation.get("status") != "completed":
@@ -203,9 +205,14 @@ def render_investigation(record):
         with st.expander("Outils consultés et constats"):
             st.json(investigation.get("tool_trace", []))
 
-    st.write(f"Cause probable : {investigation.get('probable_cause', 'indéterminée')}")
+    cause = investigation.get("probable_cause")
+    normalized_cause = str(cause or "").casefold().replace("é", "e").replace("è", "e")
+    if not cause or "indetermin" in normalized_cause:
+        cause = "Score au-dessus du seuil ; aucun facteur causal confirmé par les données disponibles"
+    st.write(f"Cause probable : {cause}")
     st.write(f"Confiance : {investigation.get('confidence', 'faible')} · appréciation non calibrée")
-    st.text(investigation.get("explanation", ""))
+    st.markdown("**Analyse détaillée**")
+    st.text(investigation.get("explanation", "Aucune explication enregistrée."))
     st.write(f"Action recommandée : {investigation.get('recommendation', 'Examen manuel.')}")
     st.caption(
         f"Mode : {investigation.get('backend', 'indisponible')} · État : {investigation.get('status')} · "
@@ -214,8 +221,51 @@ def render_investigation(record):
     if investigation.get("timestamp_source") == "simulated_intraday":
         st.info("La vitesse horaire utilise des horaires simulés, pas des heures observées dans BankSim.")
     if investigation.get("indicators"):
-        with st.expander("Indicateurs calculés sur l’historique antérieur"):
-            st.json(investigation["indicators"])
+        values = investigation["indicators"]
+        labels = {
+            "history_count": "Transactions antérieures comparées",
+            "mean_amount": "Montant moyen antérieur",
+            "amount_ratio": "Montant / moyenne antérieure",
+            "merchant_history_count": "Transactions antérieures chez ce commerçant",
+            "merchant_mean_amount": "Montant moyen chez ce commerçant",
+            "prior_mean_risk": "Score moyen antérieur",
+            "prior_high_risk_rate_at_0_5": "Part des scores antérieurs ≥ 0,5",
+            "merchant_mean_risk": "Score moyen antérieur chez ce commerçant",
+            "transactions_last_hour": "Transactions dans la dernière heure",
+            "auth_failures_24h": "Échecs d’authentification (24 h)",
+            "new_merchant": "Commerçant jamais vu auparavant",
+            "new_category": "Catégorie jamais vue auparavant",
+            "unknown_device": "Appareil jamais vu auparavant",
+            "unknown_ip": "Adresse IP jamais vue auparavant",
+            "geographic_anomaly": "Localisation inhabituelle",
+        }
+        security_fields = {"unknown_device", "unknown_ip", "geographic_anomaly", "auth_failures_24h"}
+        rows = []
+        for field, label in labels.items():
+            value = values.get(field)
+            if value is None:
+                if field in security_fields:
+                    display = "Non disponible : signal absent du flux reçu"
+                else:
+                    continue
+            elif isinstance(value, bool):
+                display = "Oui" if value else "Non"
+            elif isinstance(value, (int, float)):
+                display = f"{value:.2f}" if isinstance(value, float) else str(value)
+                if field == "amount_ratio":
+                    display += "×"
+            else:
+                display = str(value)
+            rows.append({"Indicateur vérifié": label, "Valeur observée": display})
+        if rows:
+            st.dataframe(
+                pd.DataFrame(rows),
+                hide_index=True,
+                width="stretch",
+                alt="Valeurs observées et indicateurs examinés pour cette alerte",
+            )
+    if investigation.get("context_source") == "synthetic":
+        st.info("Les signaux IP, appareil et localisation de ce scénario sont simulés pour la démonstration, pas observés sur une vraie connexion.")
     if investigation.get("model_factors"):
         st.caption("Importances globales XGBoost : elles ne représentent ni contributions SHAP ni preuve de causalité.")
         st.dataframe(

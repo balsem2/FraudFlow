@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import logging
+import math
 import os
 import time
 
@@ -82,7 +83,7 @@ def _investigate(table, transaction_id):
             )
             context = {
                 "timestamp": item["created_at"],
-                "timestamp_source": "simulated",
+                "timestamp_source": "simulated_intraday",
                 "synthetic": True,
             }
         else:
@@ -177,20 +178,49 @@ def _email_investigation_result(table, transaction_id):
     import boto3
 
     score = float(item["risk_score"])
-    fallback = investigation.get("status") == "degraded"
-    prefix = "[explication de secours] " if fallback else ""
-    subject = f"{prefix}FraudFlow: investigation result (score {score:.3f})"
+    cause = investigation.get("probable_cause")
+    if not cause or "indétermin" in str(cause).casefold() or "indetermine" in str(cause).casefold():
+        cause = "Score au-dessus du seuil ; aucun facteur causal confirmé"
+    indicators = investigation.get("indicators") or {}
+    findings = []
+
+    def numeric(field):
+        try:
+            value = float(indicators.get(field))
+            return value if math.isfinite(value) else None
+        except (TypeError, ValueError):
+            return None
+
+    ratio = numeric("amount_ratio")
+    if ratio is not None and ratio >= 3:
+        findings.append(f"montant {ratio:.1f}x la moyenne antérieure")
+    for field, label in (
+        ("new_merchant", "nouveau commerçant"),
+        ("new_category", "nouvelle catégorie"),
+        ("unknown_device", "appareil inhabituel"),
+        ("unknown_ip", "adresse IP inhabituelle"),
+        ("geographic_anomaly", "localisation inhabituelle"),
+    ):
+        if indicators.get(field) is True:
+            findings.append(label)
+    velocity = numeric("transactions_last_hour")
+    if velocity is not None and velocity >= 5:
+        findings.append(f"{int(velocity)} transactions en une heure")
+    if not findings:
+        findings.append("aucun facteur causal supplémentaire confirmé par les données reçues")
+    short_findings = "; ".join(findings[:3])
+    if len(findings) > 3:
+        short_findings += f"; +{len(findings) - 3} autre(s) indice(s)"
+
+    subject = f"FraudFlow : alerte de risque (score {score:.3f})"
     message = (
-        "FraudFlow generated an investigation result for this new alert.\n"
-        f"Analysis mode: {'rule-based fallback (LLM unavailable)' if fallback else 'LLM'}\n\n"
-        f"Transaction: {transaction_id}\n"
-        f"Risk score: {score:.4f} (alert threshold: {float(item['threshold']):.4f})\n"
-        f"Category: {item.get('category', 'unknown')}\n"
-        f"Amount: {item.get('amount', 'unknown')}\n\n"
-        f"Probable cause: {investigation.get('probable_cause', 'undetermined')}\n"
-        f"Explanation: {investigation.get('explanation', 'No explanation available.')}\n"
-        f"Recommended action: {investigation.get('recommendation', 'Manual review.')}\n\n"
-        "A risk alert is not proof of fraud; please review it in the dashboard."
+        "Nouvelle alerte FraudFlow\n"
+        f"Transaction : {transaction_id}\n"
+        f"Score de fraude : {score:.4f} (seuil : {float(item['threshold']):.4f})\n"
+        f"Motif : {cause}\n"
+        f"Indices : {short_findings}.\n"
+        f"Action conseillée : {investigation.get('recommendation', 'Examen manuel.')}\n\n"
+        "Le score signale un risque ; il ne confirme pas à lui seul une fraude. Consulte le dashboard pour l’analyse détaillée."
     )
     try:
         boto3.client("sns").publish(TopicArn=topic_arn, Subject=subject[:100], Message=message)

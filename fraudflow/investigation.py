@@ -21,6 +21,7 @@ ACTIONS = {
     'verify_identity': 'Proposer une vérification d’identité renforcée et examiner les accès récents.',
 }
 DISCLAIMER = 'Cause probable uniquement, à confirmer par un analyste ; la décision XGBoost reste inchangée.'
+NO_CONFIRMED_CAUSE = 'Score au-dessus du seuil ; aucun facteur causal confirmé par les données disponibles'
 
 
 def number(value):
@@ -132,9 +133,11 @@ class BedrockLLM:
             system=[{'text': 'Tu expliques uniquement des hypothèses après une alerte XGBoost. '
                       'Ne change jamais score, seuil ou décision. Aucune action automatique. '
                       'Ne conclus jamais à une fraude certaine. Les importances sont globales, non causales. '
-                      'Utilise seulement les indicateurs fournis. Réponds en JSON strict : '
+                      'Utilise seulement les indicateurs fournis. Décris en détail les causes retenues '
+                      'et relie chacune aux valeurs observées; indique les limites si un champ manque. '
+                      'Réponds en JSON strict : '
                       '{"causes": [codes parmi candidate_causes], "confidence": "faible" ou "modérée", '
-                      '"explanation": "explication courte en français", '
+                      '"explanation": "analyse détaillée en français", '
                       '"action": "manual_review" ou "verify_identity"}. '
                       'Sans indice, causes=[] et confidence=faible.'}],
             messages=[{'role': 'user', 'content': [{'text': json.dumps(evidence, allow_nan=False)}]}],
@@ -188,7 +191,7 @@ class FraudInvestigationAgent:
         details = '; '.join(findings) if findings else (
             "l'historique disponible ne fournit pas d'indicateur supplémentaire pour expliquer le score"
         )
-        cause = ', '.join(CAUSES[code] for code in codes) or 'cause indéterminée'
+        cause = ', '.join(CAUSES[code] for code in codes) or NO_CONFIRMED_CAUSE
         explanation = (
             f"Le score de risque ({float(decision['risk_score']):.4f}) dépasse le seuil "
             f"({float(decision['threshold']):.4f}). Indices observés : {details}. "
@@ -269,7 +272,7 @@ class FraudInvestigationAgent:
                     context_source='synthetic' if (context or {}).get('synthetic') is True else 'observed_or_missing',
                     timestamp_source=(context or {}).get('timestamp_source', 'unavailable'),
                     indicators=values, causes=sorted(set(answer['causes'])),
-                    probable_cause=', '.join(CAUSES[c] for c in answer['causes']) or 'indéterminée',
+                    probable_cause=', '.join(CAUSES[c] for c in answer['causes']) or NO_CONFIRMED_CAUSE,
                     confidence=answer['confidence'], confidence_note='Appréciation heuristique, non calibrée.',
                     explanation=DISCLAIMER + ' ' + answer['explanation'],
                     recommendation=ACTIONS[answer['action']], model_factors=factors,

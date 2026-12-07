@@ -161,7 +161,8 @@ resource "aws_instance" "producer" {
   aws_route_table_association.dashboard_public]
   tags = merge(local.common_tags, { Name = "${var.project_name}-producer" })
   lifecycle {
-    ignore_changes = [associate_public_ip_address]
+    # The running service fetches producer code at start; bootstrap changes must not cycle its public IP.
+    ignore_changes = [associate_public_ip_address, user_data]
 
     precondition {
       condition     = var.enable_sqs_processing && var.enable_sagemaker_endpoint
