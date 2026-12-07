@@ -99,7 +99,7 @@ class InvestigationLambdaTests(unittest.TestCase):
         with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
              patch("fraudflow.lambda_investigation._clients", return_value=table), \
              patch("fraudflow.lambda_investigation._configured_llm", return_value=llm), \
-             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent, \\
+             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent, \
              patch("fraudflow.lambda_investigation._email_investigation_result"):
             agent.return_value.investigate.return_value = result
             event = {"Records": [{"messageId": "m-synthetic", "body": '{"transaction_id":"tx-1","notify_email":true}'}]}
