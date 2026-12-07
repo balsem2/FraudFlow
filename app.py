@@ -75,30 +75,33 @@ overview_tab, analytics_tab, alerts_tab, customer_tab = st.tabs(
     on_change="rerun",
 )
 
+
+def current_simulation_records():
+    run_id = st.session_state.get("simulation_run_id")
+    if not run_id:
+        return []
+    if st.session_state.get("simulation_status") == "En cours":
+        loaded = latest_transactions()
+        current_records = [
+            record for record in loaded
+            if str(record.get("transaction_id", "")).startswith(f"{run_id}:")
+        ]
+        st.session_state["latest_predictions_snapshot"] = current_records
+        return current_records
+    return st.session_state.get("latest_predictions_snapshot") or []
+
+
 @st.fragment(run_every="1s")
 def render_latest_predictions():
     st.subheader("Dernières prédictions")
     simulation_running = st.session_state.get("simulation_status") == "En cours"
     run_id = st.session_state.get("simulation_run_id")
-    should_load = (
-        simulation_running
-        or "latest_predictions_snapshot" not in st.session_state
-        or st.session_state["latest_predictions_snapshot"] is None
-    )
-    if should_load:
-        try:
-            loaded = latest_transactions() if run_id else []
-            current_records = [
-                record for record in loaded
-                if str(record.get("transaction_id", "")).startswith(f"{run_id}:")
-            ] if run_id else []
-            st.session_state["latest_predictions_snapshot"] = current_records
-        except Exception as error:
-            st.error("Impossible d’actualiser les dernières prédictions AWS.")
-            st.caption(f"Détail technique : {type(error).__name__}")
-            return
-    else:
-        current_records = st.session_state["latest_predictions_snapshot"]
+    try:
+        current_records = current_simulation_records()
+    except Exception as error:
+        st.error("Impossible d’actualiser les dernières prédictions AWS.")
+        st.caption(f"Détail technique : {type(error).__name__}")
+        return
 
     if not run_id:
         with st.container(horizontal=True):
@@ -161,13 +164,28 @@ with overview_tab:
     render_latest_predictions()
 
 with analytics_tab:
-    render_analytics(records)
+    render_analytics(current_simulation_records())
+
+
+@st.fragment(run_every="1s")
+def render_live_alert_center():
+    if not st.session_state.get("simulation_run_id"):
+        st.subheader("Centre des alertes", icon=":material/notifications_active:")
+        st.info("Démarre la simulation ou vérifie son statut pour afficher les alertes de ce run.")
+        return
+    try:
+        render_alert_center(current_simulation_records())
+    except Exception as error:
+        st.error("Impossible d’actualiser les alertes de la simulation.")
+        st.caption(f"Détail technique : {type(error).__name__}")
+
 
 with alerts_tab:
-    render_alert_center(records)
+    render_live_alert_center()
 
 with customer_tab:
-    render_customer_risk_ranking(records)
+    run_records = current_simulation_records()
+    render_customer_risk_ranking(run_records)
     st.divider()
-    render_customer_investigation(records)
+    render_customer_investigation(run_records)
 
