@@ -434,5 +434,4 @@ with tab3:
     
     with st.container(horizontal=True, horizontal_alignment="right", gap="small"):
         st.button("Tester la connexion", icon=":material/wifi:", key="test_connection")
-        st.button("Sauvegarder", icon=":material/save:", type="primary", key="save_config")#   t r i g g e r   d e p l o y  
- 
+        st.button("Sauvegarder", icon=":material/save:", type="primary", key="save_config")

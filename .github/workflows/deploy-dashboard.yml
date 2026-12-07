@@ -51,7 +51,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push dashboard image
+      - name: Build dashboard image
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -59,10 +59,26 @@ jobs:
           docker buildx build \
             --platform linux/amd64 \
             --provenance=false \
-            --push \
+            --load \
             --tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
             --file Dockerfile \
             .
+
+      - name: Verify dashboard executes before deployment
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/fraudflow-dashboard:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker run --rm --entrypoint python "$IMAGE_URI" -c '
+          from streamlit.testing.v1 import AppTest
+          app = AppTest.from_file("app.py").run(timeout=30)
+          assert not app.exception, [error.message for error in app.exception]
+          assert len(app.title) > 0, "Dashboard did not render a title"
+          '
+
+      - name: Push verified dashboard image
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/fraudflow-dashboard:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: docker push "$IMAGE_URI"
 
       - name: Create task definition revision
         id: task-definition
