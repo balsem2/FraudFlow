@@ -146,16 +146,43 @@ class DynamoHistory:
             ).get("Item")
             if not item:
                 raise
-        if item.get("alert") and item.get("investigation_status") == "pending":
-            digest = hashlib.sha256(
-                f"{item['transaction_id']}:{item['model_version']}:investigation-v3".encode("utf-8")
-            ).hexdigest()
+
+    def request_manual_investigation(self, transaction_id):
+        """Queue one user-requested investigation and email for an alert."""
+        self.table.update_item(
+            Key={"transaction_id": transaction_id},
+            UpdateExpression=(
+                "SET email_notification_status = :requested, "
+                "investigation_status = if_not_exists(investigation_status, :pending)"
+            ),
+            ConditionExpression=(
+                "attribute_exists(transaction_id) AND alert = :alert "
+                "AND attribute_not_exists(email_notification_status)"
+            ),
+            ExpressionAttributeValues={
+                ":requested": "requested",
+                ":pending": "pending",
+                ":alert": True,
+            },
+        )
+        digest = hashlib.sha256(
+            f"{transaction_id}:manual-investigation-email-v1".encode("utf-8")
+        ).hexdigest()
+        try:
             self.sqs.send_message(
                 QueueUrl=self.queue_url,
-                MessageBody=json.dumps({"transaction_id": item["transaction_id"]}),
-                MessageGroupId=item["customer_hash"],
+                MessageBody=json.dumps({"transaction_id": transaction_id, "notify_email": True}),
+                MessageGroupId=hashlib.sha256(transaction_id.encode("utf-8")).hexdigest(),
                 MessageDeduplicationId=digest,
             )
+        except Exception:
+            self.table.update_item(
+                Key={"transaction_id": transaction_id},
+                UpdateExpression="REMOVE email_notification_status",
+                ConditionExpression="email_notification_status = :requested",
+                ExpressionAttributeValues={":requested": "requested"},
+            )
+            raise
 
     def add_batch(self, records):
         for record in records:

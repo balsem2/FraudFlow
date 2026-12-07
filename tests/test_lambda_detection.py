@@ -69,10 +69,9 @@ class DetectionLambdaTests(unittest.TestCase):
             "category": "es_transportation",
         }
 
-    def test_handler_scores_persists_and_publishes_only_transaction_id(self):
+    def test_handler_scores_and_persists_without_auto_investigation(self):
         runtime = FakeRuntime()
         table = FakeTable()
-        queue = FakeQueue()
         record = self.transaction()
         event = {
             "Records": [{
@@ -84,23 +83,20 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
-            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
         ):
             result = handler(event, None)
 
         self.assertEqual(result, {"batchItemFailures": []})
         self.assertTrue(table.items[0]["alert"])
         self.assertNotEqual(table.items[0]["customer"], record["customer"])
-        self.assertEqual(len(queue.messages), 1)
-        self.assertEqual(json.loads(queue.messages[0]["MessageBody"]), {"transaction_id": "tx-1"})
+        self.assertEqual(table.items[0]["investigation_status"], "pending")
 
     def test_handler_rejects_training_label_with_partial_failure(self):
         runtime = FakeRuntime()
         table = FakeTable()
-        queue = FakeQueue()
         record = dict(self.transaction(), fraud=1)
         event = {
             "Records": [{
@@ -112,10 +108,9 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
-            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
         ):
             result = handler(event, None)
 
@@ -126,7 +121,6 @@ class DetectionLambdaTests(unittest.TestCase):
     def test_synthetic_scenario_persists_indicators_but_not_expected_causes(self):
         runtime = FakeRuntime()
         table = FakeTable()
-        queue = FakeQueue()
         transaction = self.transaction()
         indicators = self.investigation_indicators()
         payload = {
@@ -140,10 +134,9 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
-            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
         ):
             result = handler(event, None)
 
@@ -151,12 +144,11 @@ class DetectionLambdaTests(unittest.TestCase):
         self.assertTrue(table.items[0]["synthetic_scenario"])
         self.assertEqual(set(table.items[0]["investigation_indicators"]), INDICATOR_FIELDS)
         self.assertNotIn("investigation_cause", table.items[0])
-        self.assertEqual(json.loads(queue.messages[0]["MessageBody"]), {"transaction_id": "tx-1"})
+        self.assertEqual(table.items[0]["investigation_status"], "pending")
 
     def test_synthetic_scenario_rejects_cause_label(self):
         runtime = FakeRuntime()
         table = FakeTable()
-        queue = FakeQueue()
         transaction = self.transaction()
         payload = {
             "scenario_version": 1,
@@ -170,10 +162,9 @@ class DetectionLambdaTests(unittest.TestCase):
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
-            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
         ):
             result = handler(event, None)
 
@@ -184,16 +175,14 @@ class DetectionLambdaTests(unittest.TestCase):
     def test_handler_reports_malformed_sqs_body(self):
         runtime = FakeRuntime()
         table = FakeTable()
-        queue = FakeQueue()
         event = {"Records": [{"messageId": "message-bad", "body": "not-json"}]}
         environment = {
             "FRAUDFLOW_TABLE_NAME": "transactions",
             "FRAUDFLOW_SAGEMAKER_ENDPOINT": "endpoint",
-            "FRAUDFLOW_ALERT_QUEUE_URL": "queue-url",
         }
 
         with patch.dict("os.environ", environment), patch(
-            "fraudflow.lambda_detection._clients", return_value=(runtime, table, queue)
+            "fraudflow.lambda_detection._clients", return_value=(runtime, table)
         ):
             result = handler(event, None)
 

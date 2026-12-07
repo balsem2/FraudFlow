@@ -76,7 +76,7 @@ class AwsAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "saved threshold"):
             SageMakerScorer("endpoint", client=runtime).score(self.transaction)
 
-    def test_dynamo_history_hashes_identifiers_and_queues_alert(self):
+    def test_dynamo_history_hashes_identifiers_without_queuing_analysis(self):
         table = FakeTable()
         queue = FakeQueue()
         history = DynamoHistory(
@@ -103,8 +103,7 @@ class AwsAdapterTests(unittest.TestCase):
         self.assertEqual(table.item["customer_hash"], expected_customer)
         self.assertEqual(table.item["customer"], expected_customer)
         self.assertNotIn("fraud", table.item)
-        self.assertEqual(len(queue.messages), 1)
-        self.assertEqual(json.loads(queue.messages[0]["MessageBody"]), {"transaction_id": "tx-1"})
+        self.assertEqual(queue.messages, [])
 
 
 if __name__ == "__main__":

@@ -167,7 +167,7 @@ resource "aws_iam_role_policy" "ecs_dashboard" {
     Statement = [
       {
         Effect = "Allow"
-        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"]
         Resource = [
           aws_dynamodb_table.transactions.arn,
           "${aws_dynamodb_table.transactions.arn}/index/*",
@@ -289,6 +289,8 @@ resource "aws_ecs_service" "dashboard" {
   tags = local.common_tags
 
   lifecycle {
+    # GitHub Actions registers and deploys immutable task-definition revisions.
+    ignore_changes = [task_definition]
     precondition {
       condition     = var.enable_sagemaker_endpoint
       error_message = "Enable the SageMaker endpoint before enabling the AWS dashboard."

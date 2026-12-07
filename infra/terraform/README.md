@@ -141,6 +141,29 @@ apply an unreviewed full-stack plan to work around a denial.
 The Cognito app-client secret is a computed Terraform value; keep the local state
 private and encrypted, and never commit or share the state or plan files.
 
+## Manual alert investigation and email
+
+New scores are saved to DynamoDB without automatically starting the investigation
+agent or sending a fraud email. In the dashboard's **Alerts center**, select an
+alert and choose **Lancer l’analyse et m’envoyer le résultat**. This queues one
+investigation. When it completes, the investigation Lambda sends its result
+through the confirmed fraud-alert SNS email subscription. DynamoDB records the
+request status so repeated clicks cannot generate repeated emails for the same
+transaction. Older queue messages without a dashboard request are acknowledged
+without starting investigations.
+
+```text
+EC2 producer -> transaction SQS -> detection Lambda -> SageMaker -> DynamoDB
+Dashboard button -> investigation SQS FIFO -> investigation Lambda -> Groq
+                                                              |-> DynamoDB
+                                                              |-> SNS -> email
+```
+
+The investigation consumer, SNS publish permission, and dashboard queue access
+must be enabled in Terraform. GitHub Actions deploys dashboard task revisions;
+Terraform ignores the service's task-definition field so applying permissions
+does not roll the service back to an older image.
+
 ## What Terraform manages
 
 - Private ECR repositories for inference and dashboard images.

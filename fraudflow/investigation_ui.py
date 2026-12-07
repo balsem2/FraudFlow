@@ -81,10 +81,31 @@ def render_alert_center(records):
 
     frame = pd.DataFrame(alerts)
     columns = [
-        name for name in ["created_at", "transaction_id", "customer", "category", "amount", "risk_score", "threshold", "investigation_status"]
+        name for name in ["created_at", "transaction_id", "customer", "category", "amount", "risk_score", "threshold", "investigation_status", "email_notification_status"]
         if name in frame
     ]
     st.dataframe(frame[columns], hide_index=True, width="stretch", alt="Transactions signalées par le modèle pour examen")
+    st.caption("Les alertes ne déclenchent ni analyse IA ni email automatiquement.")
+    options = {
+        f"{row.get('transaction_id', 'ID inconnu')} · score {float(row.get('risk_score', 0)):.3f}": row
+        for row in alerts
+    }
+    selected_label = st.selectbox("Choisir une alerte à analyser", list(options), key="manual_alert_analysis")
+    selected = options[selected_label]
+    notification_status = selected.get("email_notification_status")
+    if notification_status == "sent":
+        st.success("Analyse terminée ; le résultat a déjà été envoyé par email.")
+    elif notification_status in {"requested", "sending"}:
+        st.info("Analyse demandée. L’email sera envoyé une seule fois quand elle sera terminée.")
+    elif st.button("Lancer l’analyse et m’envoyer le résultat", icon=":material/manage_search:", key="start_manual_analysis"):
+        try:
+            dashboard_history().request_manual_investigation(str(selected["transaction_id"]))
+            latest_transactions.clear()
+            st.success("Analyse lancée. Tu recevras un seul email quand le résultat sera prêt.")
+            st.rerun()
+        except Exception as error:
+            st.error("Impossible de lancer l’analyse. Actualise les données puis réessaie.")
+            st.caption(f"Détail technique : {type(error).__name__}")
     export = frame.drop(columns=["investigation", "investigation_indicators"], errors="ignore")
     st.download_button(
         "Télécharger les alertes en CSV",
@@ -164,8 +185,10 @@ def render_investigation(record):
     investigation = record.get("investigation")
     if not investigation:
         status = record.get("investigation_status")
-        if status == "pending":
-            st.info("Investigation en attente de traitement.")
+        if record.get("email_notification_status") in {"requested", "sending"}:
+            st.info("Analyse demandée ; consulte le centre des alertes pour son état.")
+        elif status == "pending":
+            st.info("Analyse non lancée. Lance-la manuellement depuis le centre des alertes.")
         elif status == "processing":
             st.info("Investigation en cours.")
         else:

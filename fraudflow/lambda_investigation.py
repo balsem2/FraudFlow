@@ -156,6 +156,57 @@ def _investigate(table, transaction_id):
         raise
 
 
+def _email_investigation_result(table, transaction_id):
+    """Send one result email for a manually requested investigation."""
+    topic_arn = os.getenv("FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN")
+    if not topic_arn:
+        raise RuntimeError("Fraud alert email topic is not configured")
+    item = table.get_item(Key={"transaction_id": transaction_id}, ConsistentRead=True).get("Item")
+    if not item or item.get("email_notification_status") != "requested":
+        return
+    investigation = item.get("investigation") or {}
+    if investigation.get("status") != "completed":
+        raise RuntimeError("Investigation is not complete; email was not sent")
+
+    table.update_item(
+        Key={"transaction_id": transaction_id},
+        UpdateExpression="SET email_notification_status = :sending",
+        ConditionExpression="email_notification_status = :requested",
+        ExpressionAttributeValues={":sending": "sending", ":requested": "requested"},
+    )
+    import boto3
+
+    score = float(item["risk_score"])
+    subject = f"FraudFlow: investigation result (score {score:.3f})"
+    message = (
+        "FraudFlow completed the investigation you requested.\n\n"
+        f"Transaction: {transaction_id}\n"
+        f"Risk score: {score:.4f} (alert threshold: {float(item['threshold']):.4f})\n"
+        f"Category: {item.get('category', 'unknown')}\n"
+        f"Amount: {item.get('amount', 'unknown')}\n\n"
+        f"Probable cause: {investigation.get('probable_cause', 'undetermined')}\n"
+        f"Explanation: {investigation.get('explanation', 'No explanation available.')}\n"
+        f"Recommended action: {investigation.get('recommendation', 'Manual review.')}\n\n"
+        "A risk alert is not proof of fraud; please review it in the dashboard."
+    )
+    try:
+        boto3.client("sns").publish(TopicArn=topic_arn, Subject=subject[:100], Message=message)
+    except Exception:
+        table.update_item(
+            Key={"transaction_id": transaction_id},
+            UpdateExpression="SET email_notification_status = :requested",
+            ConditionExpression="email_notification_status = :sending",
+            ExpressionAttributeValues={":requested": "requested", ":sending": "sending"},
+        )
+        raise
+    table.update_item(
+        Key={"transaction_id": transaction_id},
+        UpdateExpression="SET email_notification_status = :sent",
+        ConditionExpression="email_notification_status = :sending",
+        ExpressionAttributeValues={":sent": "sent", ":sending": "sending"},
+    )
+
+
 def handler(event, context):
     table = _clients()
     failures = []
@@ -166,7 +217,12 @@ def handler(event, context):
             transaction_id = body.get("transaction_id")
             if not isinstance(transaction_id, str) or not transaction_id:
                 raise ValueError("transaction_id is required")
+            # Ignore legacy producer-generated messages; only dashboard clicks
+            # are allowed to start an investigation or request an email.
+            if body.get("notify_email") is not True:
+                continue
             _investigate(table, transaction_id)
+            _email_investigation_result(table, transaction_id)
         except Exception as error:
             LOGGER.error("Investigation message failed (%s)", type(error).__name__)
             failures.extend(

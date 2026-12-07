@@ -1,4 +1,4 @@
-"""SQS-triggered scoring, persistence, and alert publication."""
+"""SQS-triggered scoring and persistence for FraudFlow transactions."""
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
@@ -11,7 +11,6 @@ from fraudflow.contract import FEATURES
 from fraudflow.scenario_context import validate_investigation_indicators
 
 LOGGER = logging.getLogger(__name__)
-AGENT_VERSION = "investigation-v3"
 
 
 def _clients():
@@ -20,7 +19,6 @@ def _clients():
     return (
         boto3.client("sagemaker-runtime"),
         boto3.resource("dynamodb").Table(os.environ["FRAUDFLOW_TABLE_NAME"]),
-        boto3.client("sqs"),
     )
 
 
@@ -103,41 +101,7 @@ def _build_item(transaction, prediction, created_at, investigation_indicators=No
     return item
 
 
-def _publish_alert(queue, item):
-    deduplication_id = hashlib.sha256(
-        f"{item['transaction_id']}:{item['model_version']}:{AGENT_VERSION}".encode("utf-8")
-    ).hexdigest()
-    queue.send_message(
-        QueueUrl=os.environ["FRAUDFLOW_ALERT_QUEUE_URL"],
-        MessageBody=json.dumps({"transaction_id": item["transaction_id"]}),
-        MessageGroupId=item["customer_hash"],
-        MessageDeduplicationId=deduplication_id,
-    )
-
-
-def _publish_email_alert(item):
-    topic_arn = os.getenv("FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN")
-    if not topic_arn:
-        return
-    import boto3
-
-    score = float(item["risk_score"])
-    subject = f"FraudFlow: transaction alert (score {score:.3f})"
-    message = (
-        "FraudFlow detected a transaction above the configured risk threshold.\n\n"
-        f"Transaction: {item['transaction_id']}\n"
-        f"Risk score: {score:.4f}\n"
-        f"Alert threshold: {float(item['threshold']):.4f}\n"
-        f"Category: {item.get('category', 'unknown')}\n"
-        f"Amount: {item.get('amount', 'unknown')}\n"
-        f"Created at: {item.get('created_at', 'unknown')}\n\n"
-        "This is a risk alert for human review, not a confirmed fraud finding. "
-        "Open the FraudFlow dashboard to review the investigation."
-    )
-    boto3.client("sns").publish(TopicArn=topic_arn, Subject=subject[:100], Message=message)
-
-
-def _process_transaction(transaction, runtime, table, queue, investigation_indicators=None):
+def _process_transaction(transaction, runtime, table, investigation_indicators=None):
     transaction = _validate_transaction(transaction)
     created_at = _timestamp(transaction.get("timestamp"))
     request = {key: transaction[key] for key in FEATURES}
@@ -176,13 +140,12 @@ def _process_transaction(transaction, runtime, table, queue, investigation_indic
             raise
         item = existing
 
-    if item.get("alert") and item.get("investigation_status") == "pending":
-        _publish_alert(queue, item)
-        _publish_email_alert(item)
+    # Alerts are stored for review. Investigation and email are user-triggered
+    # from the dashboard, so a running producer cannot send repeated emails.
 
 
 def handler(event, context):
-    runtime, table, queue = _clients()
+    runtime, table = _clients()
     failures = []
     for record in event.get("Records", []):
         try:
@@ -214,7 +177,6 @@ def handler(event, context):
                 transaction,
                 runtime,
                 table,
-                queue,
                 investigation_indicators,
             )
         except Exception as error:

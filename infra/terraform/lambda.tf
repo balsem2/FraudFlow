@@ -101,16 +101,6 @@ resource "aws_iam_role_policy" "lambda_detection" {
         ]
         Resource = [aws_sqs_queue.transactions.arn]
       },
-      {
-        Effect   = "Allow"
-        Action   = ["sqs:SendMessage"]
-        Resource = [aws_sqs_queue.investigation.arn]
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["sns:Publish"]
-        Resource = [aws_sns_topic.fraud_alerts.arn]
-      },
     ]
   })
 }
@@ -172,6 +162,11 @@ resource "aws_iam_role_policy" "lambda_investigation" {
       },
       {
         Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = [aws_sns_topic.fraud_alerts.arn]
+      },
+      {
+        Effect   = "Allow"
         Action   = ["bedrock:InvokeModel"]
         Resource = [local.bedrock_model_arn]
       },
@@ -192,11 +187,9 @@ resource "aws_lambda_function" "detection" {
 
   environment {
     variables = {
-      FRAUDFLOW_TABLE_NAME             = aws_dynamodb_table.transactions.name
-      FRAUDFLOW_SAGEMAKER_ENDPOINT     = var.sagemaker_endpoint_name
-      FRAUDFLOW_ALERT_QUEUE_URL        = aws_sqs_queue.investigation.url
-      FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN = aws_sns_topic.fraud_alerts.arn
-      FRAUDFLOW_CUSTOMER_INDEX         = "customer-history-index"
+      FRAUDFLOW_TABLE_NAME         = aws_dynamodb_table.transactions.name
+      FRAUDFLOW_SAGEMAKER_ENDPOINT = var.sagemaker_endpoint_name
+      FRAUDFLOW_CUSTOMER_INDEX     = "customer-history-index"
     }
   }
 
@@ -220,13 +213,14 @@ resource "aws_lambda_function" "investigation" {
 
   environment {
     variables = {
-      FRAUDFLOW_TABLE_NAME       = aws_dynamodb_table.transactions.name
-      FRAUDFLOW_CUSTOMER_INDEX   = "customer-history-index"
-      FRAUDFLOW_BEDROCK_MODEL_ID = var.bedrock_model_id
-      FRAUDFLOW_BEDROCK_REGION   = var.bedrock_region
-      FRAUDFLOW_LLM_MODE         = var.investigation_llm_mode
-      FRAUDFLOW_GROQ_MODEL       = var.groq_model
-      FRAUDFLOW_GROQ_SECRET_ARN  = try(aws_secretsmanager_secret.groq[0].arn, "")
+      FRAUDFLOW_TABLE_NAME             = aws_dynamodb_table.transactions.name
+      FRAUDFLOW_CUSTOMER_INDEX         = "customer-history-index"
+      FRAUDFLOW_BEDROCK_MODEL_ID       = var.bedrock_model_id
+      FRAUDFLOW_BEDROCK_REGION         = var.bedrock_region
+      FRAUDFLOW_LLM_MODE               = var.investigation_llm_mode
+      FRAUDFLOW_GROQ_MODEL             = var.groq_model
+      FRAUDFLOW_GROQ_SECRET_ARN        = try(aws_secretsmanager_secret.groq[0].arn, "")
+      FRAUDFLOW_FRAUD_ALERTS_TOPIC_ARN = aws_sns_topic.fraud_alerts.arn
     }
   }
 

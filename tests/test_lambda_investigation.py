@@ -99,9 +99,10 @@ class InvestigationLambdaTests(unittest.TestCase):
         with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
              patch("fraudflow.lambda_investigation._clients", return_value=table), \
              patch("fraudflow.lambda_investigation._configured_llm", return_value=llm), \
-             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent:
+             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent, \\
+             patch("fraudflow.lambda_investigation._email_investigation_result"):
             agent.return_value.investigate.return_value = result
-            event = {"Records": [{"messageId": "m-synthetic", "body": '{"transaction_id":"tx-1"}'}]}
+            event = {"Records": [{"messageId": "m-synthetic", "body": '{"transaction_id":"tx-1","notify_email":true}'}]}
             self.assertEqual(handler(event, None), {"batchItemFailures": []})
 
         self.assertEqual(table.query_calls, 0)
@@ -133,9 +134,10 @@ class InvestigationLambdaTests(unittest.TestCase):
         with patch.dict("os.environ", {"FRAUDFLOW_CUSTOMER_INDEX": "customer-history-index"}), \
              patch("fraudflow.lambda_investigation._clients", return_value=table), \
              patch("fraudflow.lambda_investigation._configured_llm", return_value=llm) as factory, \
-             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent:
+             patch("fraudflow.lambda_investigation.FraudInvestigationAgent") as agent, \
+             patch("fraudflow.lambda_investigation._email_investigation_result"):
             agent.return_value.investigate.return_value = result
-            event = {"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1"}'}]}
+            event = {"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1","notify_email":true}'}]}
             self.assertEqual(handler(event, None), {"batchItemFailures": []})
             self.assertEqual(handler(event, None), {"batchItemFailures": []})
             factory.assert_called_once()
@@ -147,7 +149,7 @@ class InvestigationLambdaTests(unittest.TestCase):
              patch("fraudflow.lambda_investigation._clients", return_value=table), \
              patch("fraudflow.lambda_investigation._configured_llm", side_effect=ValueError("secret-value")), \
              self.assertLogs("fraudflow.lambda_investigation", level="ERROR") as logs:
-            result = handler({"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1"}'}]}, None)
+            result = handler({"Records": [{"messageId": "m1", "body": '{"transaction_id":"tx-1","notify_email":true}'}]}, None)
         self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "m1"}]})
         self.assertNotIn("secret-value", str(logs.output))
 
@@ -157,7 +159,7 @@ class InvestigationLambdaTests(unittest.TestCase):
         event = {
             "Records": [{
                 "messageId": "message-1",
-                "body": json.dumps({"transaction_id": "tx-1"}),
+                "body": json.dumps({"transaction_id": "tx-1", "notify_email": True}),
             }],
         }
         environment = {
@@ -182,7 +184,9 @@ class InvestigationLambdaTests(unittest.TestCase):
             },
         ), patch(
             "fraudflow.lambda_investigation._clients", return_value=table
-        ), patch("fraudflow.lambda_investigation.BedrockLLM", return_value=bedrock):
+        ), patch("fraudflow.lambda_investigation.BedrockLLM", return_value=bedrock), patch(
+            "fraudflow.lambda_investigation._email_investigation_result"
+        ):
             result = handler(event, None)
 
         self.assertEqual(result, {"batchItemFailures": []})
