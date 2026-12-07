@@ -9,6 +9,7 @@ on:
       - 'scripts/**'
       - 'Dockerfile*'
       - 'docker-compose*.yml'
+      - '.github/workflows/ci.yml'
   pull_request:
     paths:
       - 'fraudflow/**'
@@ -17,6 +18,7 @@ on:
       - 'scripts/**'
       - 'Dockerfile*'
       - 'docker-compose*.yml'
+      - '.github/workflows/ci.yml'
 permissions:
   contents: read
 jobs:
